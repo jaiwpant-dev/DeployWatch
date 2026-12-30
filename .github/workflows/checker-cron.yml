@@ -6,8 +6,8 @@ on:
   # Schedule stays DISABLED until the /internal/run-due-checks endpoint ships
   # (Phase 1). Enabling it earlier only produces failing runs and failure emails.
   # Uncomment in the same PR that adds the endpoint:
-  # schedule:
-  #   - cron: "*/5 * * * *"
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 jobs:
   trigger:
@@ -17,7 +17,7 @@ jobs:
         run: |
           curl -fsS -X POST "$DEPLOYWATCH_API_URL/internal/run-due-checks" \
             -H "X-Cron-Secret: $DEPLOYWATCH_CRON_SECRET" \
-            --max-time 120
+            --max-time 300
         env:
           DEPLOYWATCH_API_URL: ${{ secrets.DEPLOYWATCH_API_URL }}
           DEPLOYWATCH_CRON_SECRET: ${{ secrets.DEPLOYWATCH_CRON_SECRET }}
