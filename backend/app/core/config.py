@@ -63,6 +63,21 @@ class Settings:
     smoke_initial_delay_seconds: float = 60.0
     smoke_retry_delay_seconds: float = 30.0
     smoke_max_attempts: int = 3
+    # Durable smoke sweep: the internal checker run also rescues
+    # deployments still "pending" this long after recording (the
+    # in-process background task was lost to a restart/sleep). Aligned
+    # with the initial delay above so a live background run is never
+    # raced before its first attempt is even due; attempt claims (see
+    # deploywatch/deployments.py) prevent double-runs after that.
+    smoke_sweep_after_seconds: float = 60.0
+    # Bounded batch per sweep so one internal call stays time-bounded
+    # even after a long outage left many deployments pending.
+    smoke_sweep_batch_size: int = 5
+    # A claimed smoke attempt older than this is presumed abandoned
+    # (process died mid-attempt) and may be reclaimed. Deliberately
+    # generous: one attempt checks monitors sequentially and each can
+    # take the full 75s check timeout waking a sleeping site.
+    smoke_claim_stale_seconds: float = 600.0
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
 
     @classmethod
@@ -88,6 +103,17 @@ class Settings:
             ),
             smoke_max_attempts=_positive_int_env(
                 "DEPLOYWATCH_SMOKE_MAX_ATTEMPTS", cls.smoke_max_attempts
+            ),
+            smoke_sweep_after_seconds=_nonnegative_float_env(
+                "DEPLOYWATCH_SMOKE_SWEEP_AFTER_SECONDS",
+                cls.smoke_sweep_after_seconds,
+            ),
+            smoke_sweep_batch_size=_positive_int_env(
+                "DEPLOYWATCH_SMOKE_SWEEP_BATCH_SIZE", cls.smoke_sweep_batch_size
+            ),
+            smoke_claim_stale_seconds=_positive_float_env(
+                "DEPLOYWATCH_SMOKE_CLAIM_STALE_SECONDS",
+                cls.smoke_claim_stale_seconds,
             ),
             # DEPLOYWATCH_CORS_ORIGINS is the canonical name (docs,
             # render.yaml, .env.example); CORS_ORIGINS is accepted as a
