@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { accessKey, api, saveAccessKey } from "./api.js";
 import DeploymentChart from "./DeploymentChart.jsx";
+import InvestigationPanel from "./InvestigationPanel.jsx";
 
 // DeployWatch dashboard: project list, health, the deployment timeline
 // chart above the deployments list (when did what happen, then the
-// detail), monitors, and incidents. The code flowchart map below the
-// chart and the investigation view arrive with the engine wiring;
-// nothing here is a placeholder button.
+// detail), monitors, incidents, and the investigation panel an
+// incident opens. The code flowchart map below the chart arrives with
+// the engine wiring; `highlightedPaths` (from an investigation's
+// changed files) and `selectedDeployment` (from the chart's
+// onSelectDeployment) are the state seams FlowMap will consume.
+// Nothing here is a placeholder button.
 
 function fmtTime(value) {
   if (!value) return "—";
@@ -34,6 +38,9 @@ export default function App() {
   const [deployments, setDeployments] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [selectedIncidentId, setSelectedIncidentId] = useState(null);
+  const [highlightedPaths, setHighlightedPaths] = useState([]);
+  const [selectedDeployment, setSelectedDeployment] = useState(null);
   const [keyInput, setKeyInput] = useState(accessKey());
   const [notice, setNotice] = useState("");
 
@@ -72,8 +79,14 @@ export default function App() {
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
+    // A new project means a clean slate for incident/deployment picks.
+    setSelectedIncidentId(null);
+    setHighlightedPaths([]);
+    setSelectedDeployment(null);
     if (selectedId) loadDetail(selectedId).catch((err) => setError(err.message));
   }, [selectedId, loadDetail]);
+
+  const selectedIncident = incidents.find((i) => i.id === selectedIncidentId) || null;
 
   async function act(action, successMessage) {
     setError(""); setNotice("");
@@ -103,7 +116,7 @@ export default function App() {
         </div>
         {loading && <p className="muted">Loading projects…</p>}
         {!loading && projects?.length === 0 && (
-          <p className="muted">No projects yet. Add the first one below.</p>
+          <p className="muted">No projects yet. Add the first one below — name, GitHub repository, and production URL.</p>
         )}
         <ul className="project-list">
           {(projects || []).map((project) => (
@@ -191,12 +204,18 @@ export default function App() {
                 <small>{fmtTime(detail.latest_deployment?.deployed_at)}</small></div>
             </section>
 
-            <DeploymentChart projectId={detail.id} />
+            <DeploymentChart projectId={detail.id} onSelectDeployment={setSelectedDeployment} />
+            {selectedDeployment?.changed_files?.length > 0 && (
+              <p className="muted small">
+                {selectedDeployment.changed_files.length} changed files on the selected
+                deployment will highlight on the code map once it is connected.
+              </p>
+            )}
 
             <section className="card">
-              <h3>Monitors</h3>
+              <div className="section-head"><h3>Monitors</h3><span className="muted small">{monitors.length} configured · checked every 5 minutes</span></div>
               {monitors.length === 0 && (
-                <p className="muted">No monitors yet. Smoke checks need at least one monitor to verify a deployment.</p>
+                <p className="muted">No monitors yet. Add one below — smoke checks need at least one monitor to verify a deployment.</p>
               )}
               <ul className="rows">
                 {monitors.map((monitor) => (
@@ -236,10 +255,10 @@ export default function App() {
             </section>
 
             <section className="card">
-              <h3>Deployments</h3>
+              <div className="section-head"><h3>Deployments</h3><span className="muted small">{deployments.length} recorded</span></div>
               <p className="muted small">Smoke checks wait for the deployment to go live, then retry a bounded number of times. A failed smoke check is definite; an incident after a deployment is only suspected.</p>
               {deployments.length === 0 && (
-                <p className="muted">No deployments recorded yet. Record one manually or connect the GitHub webhook.</p>
+                <p className="muted">No deployments recorded yet. Record the latest commit below, or connect the GitHub webhook so pushes record themselves.</p>
               )}
               <ol className="timeline">
                 {deployments.map((deployment) => (
@@ -297,26 +316,72 @@ export default function App() {
             </section>
 
             <section className="card">
-              <h3>Incidents</h3>
-              {incidents.length === 0 && <p className="muted">No incidents recorded.</p>}
+              <div className="section-head">
+                <h3>Incidents</h3>
+                <span className="muted small">
+                  {incidents.length === 0
+                    ? "None recorded"
+                    : `${incidents.filter((i) => !i.closed_at).length} open · ${incidents.length} total`}
+                </span>
+              </div>
+              {incidents.length === 0 && (
+                <p className="muted">
+                  No incidents recorded. An incident opens after two consecutive failed
+                  checks and closes after two consecutive successes.
+                </p>
+              )}
               <ul className="rows">
                 {incidents.map((incident) => (
-                  <li key={incident.id}>
-                    <div>
-                      <strong>{incident.closed_at ? "Closed" : "Open"} incident</strong>
-                      <div className="muted small">
-                        Opened {fmtTime(incident.opened_at)}
-                        {incident.closed_at ? ` · closed ${fmtTime(incident.closed_at)}` : ""}
-                        {incident.suspected_deployment_id
-                          ? " · a recent deployment is suspected (not blamed)"
-                          : " · no suspected deployment"}
-                      </div>
-                    </div>
-                    <StateBadge state={incident.closed_at ? "up" : "down"} />
+                  <li key={incident.id} className="incident-row">
+                    <button type="button"
+                      className={incident.id === selectedIncidentId ? "incident active" : "incident"}
+                      aria-expanded={incident.id === selectedIncidentId}
+                      onClick={() => setSelectedIncidentId(
+                        incident.id === selectedIncidentId ? null : incident.id,
+                      )}>
+                      <span>
+                        <strong>{incident.closed_at ? "Closed" : "Open"} incident</strong>
+                        <span className="muted small incident-meta">
+                          Opened {fmtTime(incident.opened_at)}
+                          {incident.closed_at ? ` · closed ${fmtTime(incident.closed_at)}` : ""}
+                          {incident.suspected_deployment_id
+                            ? " · a recent deployment is suspected (not blamed)"
+                            : " · no suspected deployment"}
+                        </span>
+                      </span>
+                      <span className="incident-side">
+                        <StateBadge state={incident.closed_at ? "up" : "down"} />
+                        <span className="muted small">
+                          {incident.id === selectedIncidentId ? "Hide investigation" : "Investigate"}
+                        </span>
+                      </span>
+                    </button>
                   </li>
                 ))}
               </ul>
-              <p className="muted small">Failure investigation with changed files and cited evidence arrives in Phase 3.</p>
+              {selectedIncident && (
+                <InvestigationPanel
+                  incident={selectedIncident}
+                  deployments={deployments}
+                  onHighlightPaths={setHighlightedPaths}
+                  onClose={() => setSelectedIncidentId(null)}
+                />
+              )}
+              {!selectedIncident && incidents.length > 0 && (
+                <p className="muted small">
+                  Select an incident to see its failure investigation: suspected
+                  deployment, changed files, affected modules, and cited evidence.
+                </p>
+              )}
+              {/* FlowMap seam: at engine merge, highlightedPaths (changed
+                  files from the investigation) and selectedDeployment
+                  (chart node) feed the flowchart map below the chart. */}
+              {highlightedPaths.length > 0 && (
+                <p className="muted small">
+                  {highlightedPaths.length} changed file{highlightedPaths.length === 1 ? "" : "s"} ready
+                  to highlight on the code map once it is connected.
+                </p>
+              )}
             </section>
           </>
         )}

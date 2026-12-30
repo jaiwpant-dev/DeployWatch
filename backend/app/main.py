@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.db import init_db
 from app.core.errors import register_error_handlers
 from app.deploywatch.routes import router as deploywatch_router
+from app.investigation.routes import router as investigation_router
 
 
 @asynccontextmanager
@@ -34,6 +35,9 @@ app.add_middleware(
 )
 register_error_handlers(app)
 app.include_router(deploywatch_router)
+# Honest 501 stub until Neeraj's investigation service is wired in;
+# the contract paths exist so the dashboard never guesses.
+app.include_router(investigation_router)
 
 
 @app.get("/health")
