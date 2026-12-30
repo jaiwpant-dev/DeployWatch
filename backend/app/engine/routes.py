@@ -14,7 +14,9 @@ Imported code is read as data only and never executed.
 
 from __future__ import annotations
 
+import logging
 import secrets
+import time
 
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, Field
@@ -31,6 +33,8 @@ from app.engine.storage import (
     repository_path,
     snapshot_exists,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/engine", tags=["engine"])
 
@@ -90,9 +94,12 @@ def _project_snapshot_source(repository_id: str):
         db.close()
 
 
-# One heal/backfill attempt per repository per process, so a public
-# GET can never turn into repeated downloads or DB writes.
-_heal_attempted: set[str] = set()
+# Heal attempts are rate-limited per repository, so a public GET can
+# never turn into repeated downloads, but a failed attempt (e.g.
+# GitHub API rate limit) does not block healing for the whole process
+# lifetime: it retries after the cooldown.
+HEAL_RETRY_COOLDOWN_SECONDS = 900.0
+_heal_attempted: dict[str, float] = {}
 _backfilled: set[str] = set()
 
 
@@ -105,12 +112,16 @@ def _heal_null_sha(repository_id: str, settings) -> None:
     resolved commit in that state, but this route used to return the
     existing snapshot without ever calling it, so the SHA stayed null
     (and investigation confidence stayed capped) until a developer ran
-    the access-key refresh. Heal once per process; on any failure the
-    existing snapshot is still served honestly with a null SHA.
+    the access-key refresh. Heal at most once per cooldown; on
+    any failure the existing snapshot is still served honestly with a null SHA.
     """
-    if repository_id in _heal_attempted:
+    last_attempt = _heal_attempted.get(repository_id)
+    if (
+        last_attempt is not None
+        and time.monotonic() - last_attempt < HEAL_RETRY_COOLDOWN_SECONDS
+    ):
         return
-    _heal_attempted.add(repository_id)
+    _heal_attempted[repository_id] = time.monotonic()
     metadata = read_metadata(settings.storage_dir, repository_id) or {}
     if metadata.get("github_owner") and metadata.get("github_repo"):
         owner = str(metadata["github_owner"])
@@ -125,6 +136,11 @@ def _heal_null_sha(repository_id: str, settings) -> None:
             owner, repo, None, repository_id=repository_id
         )
     except Exception:  # noqa: BLE001 - serve held snapshot on failure
+        logger.warning(
+            "Null-SHA heal failed for repository %s",
+            repository_id,
+            exc_info=True,
+        )
         return
     if result.imported_commit_sha:
         _backfill_project_sha(repository_id, result.imported_commit_sha)

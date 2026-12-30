@@ -18,6 +18,7 @@ on failure, so no project is created for a failed import.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,6 +37,8 @@ from app.engine.storage import (
     store_repository_zip,
     write_metadata,
 )
+
+logger = logging.getLogger(__name__)
 
 DOWNLOAD_TIMEOUT_SECONDS = 30
 GITHUB_API_TIMEOUT_SECONDS = 15
@@ -211,7 +214,16 @@ def resolve_commit_sha(
             with opener(request, timeout=GITHUB_API_TIMEOUT_SECONDS) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             break
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        except HTTPError as exc:
+            # 403 here is usually the unauthenticated GitHub API rate
+            # limit on shared hosting egress; log it so a null SHA is
+            # diagnosable from hosting logs instead of silent.
+            logger.warning(
+                "SHA resolution failed for %s/%s: HTTP %s", owner, repo, exc.code
+            )
+            payload = None
+        except (URLError, TimeoutError, OSError, ValueError) as exc:
+            logger.warning("SHA resolution failed for %s/%s: %s", owner, repo, exc)
             payload = None
     if payload is None:
         return None
@@ -313,9 +325,31 @@ class GitHubEngineImporter:
             # with a newly resolved SHA (it may predate it), so fall
             # through and re-import the exact resolved commit instead.
             imported_commit_sha = None
+            held_metadata = metadata
+        else:
+            held_metadata = None
         sha = imported_commit_sha or self._sha_resolver(
             owner, repo, None, token=self._settings.github_token
         )
+        if held_metadata is not None and not sha:
+            # Resolution failed (e.g. GitHub API rate limit). Keep
+            # serving the held snapshot honestly with a null SHA;
+            # downloading HEAD here would replace it with an equally
+            # unlabelled snapshot and waste the download. The route
+            # retries the heal after a cooldown.
+            logger.warning(
+                "Keeping null-SHA snapshot for %s/%s; SHA unresolved",
+                owner,
+                repo,
+            )
+            return ImportResult(
+                repository_id=repository_id,
+                imported_commit_sha=None,
+                github_owner=owner,
+                github_repo=repo,
+                file_count=int(held_metadata.get("file_count", 0)),
+                total_bytes=int(held_metadata.get("total_bytes", 0)),
+            )
         contents = self._downloader(owner, repo, sha)
         stored = store_repository_zip(
             self.storage_dir,
