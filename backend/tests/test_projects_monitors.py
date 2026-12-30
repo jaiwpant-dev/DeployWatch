@@ -80,7 +80,7 @@ def test_write_requires_access_key_when_configured(client, monkeypatch) -> None:
         object.__setattr__(security.settings, "access_key", None)
 
 
-def test_public_access_bypasses_access_key(client) -> None:
+def test_public_access_never_opens_writes(client) -> None:
     object.__setattr__(security.settings, "access_key", "s3cret")
     object.__setattr__(security.settings, "public_access", True)
     try:
@@ -89,10 +89,28 @@ def test_public_access_bypasses_access_key(client) -> None:
             "github_url": "https://github.com/owner/repo",
             "production_url": "https://example.onrender.com",
         }
-        assert client.post("/projects", json=payload).status_code == 201
+        # Reads stay public; writes and deletion require the key even
+        # in public demo mode.
+        assert client.get("/projects").status_code == 200
+        assert client.post("/projects", json=payload).status_code == 401
+        assert client.delete("/projects/does-not-exist").status_code == 401
+        ok = client.post(
+            "/projects", json=payload, headers={"X-Access-Key": "s3cret"}
+        )
+        assert ok.status_code == 201
     finally:
         object.__setattr__(security.settings, "access_key", None)
         object.__setattr__(security.settings, "public_access", False)
+
+
+def test_public_access_without_key_disables_writes(client) -> None:
+    object.__setattr__(security.settings, "access_key", None)
+    object.__setattr__(security.settings, "public_access", True)
+    try:
+        assert client.delete("/projects/does-not-exist").status_code == 503
+    finally:
+        object.__setattr__(security.settings, "public_access", False)
+
 
 def test_duplicate_project_rejected_409(client, project) -> None:
     response = client.post(

@@ -53,9 +53,8 @@ def _positive_float_env(name: str, default: float) -> float:
 class Settings:
     database_url: str = "sqlite:///./deploywatch.db"
     access_key: str | None = None
-    # Public demo mode: when true, write endpoints skip the access-key
-    # check entirely (the dashboard shows no key panel). Default false
-    # keeps the key guard; flipping this env var back restores it.
+    # Public demo mode: reads are public; writes/delete always require
+    # the access key. Public mode never opens writes.
     public_access: bool = False
     cron_secret: str | None = None
     checker_interval_seconds: int = 300
