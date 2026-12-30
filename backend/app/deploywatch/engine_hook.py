@@ -1,35 +1,34 @@
 """Engine import hook — the seam between DeployWatch and the engine module.
 
-Project creation must import the repository synchronously (API contract),
-but repository import belongs to the engine module (Neeraj's Phase 1
-spike). Until that lands, the null importer below lets project creation
-proceed with a placeholder ``repository_id`` (generated locally) and
-``imported_commit_sha = null``. That is a pre-spike placeholder state,
-NOT the contract's unresolved-SHA state (which means a snapshot was
-imported but its exact SHA could not be resolved, capping investigation
-confidence at medium): here nothing has been imported at all, so project
-creation must not be treated as live-done until the spike replaces this
-importer. The spike replaces it with a
-real importer that downloads the snapshot, resolves the exact commit SHA
-via the GitHub API, and raises ``RepositoryImportError`` on failure so
+Project creation imports the repository synchronously (API contract).
+The real importer is the engine module's ``GitHubEngineImporter``: it
+resolves the exact commit SHA via the GitHub API, downloads that commit,
+stores the snapshot, and raises ``RepositoryImportError`` on failure so
 the API can answer ``422 repository_import_failed`` with no project
 created, exactly as the frozen contract requires.
+
+There is exactly one ``RepositoryImportError`` and one ``ImportResult``
+in the codebase — the engine's — re-exported here so DeployWatch routes
+and the engine can never drift into catching a different class than the
+one raised. ``imported_commit_sha`` is null only in the contract's
+unresolved-SHA state (snapshot imported, exact SHA unknown, confidence
+capped at medium); there is no placeholder importer any more.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Protocol
 
+from app.engine.errors import RepositoryImportError
+from app.engine.importer import GitHubEngineImporter, ImportResult
 
-class RepositoryImportError(Exception):
-    pass
-
-
-@dataclass(frozen=True)
-class ImportResult:
-    repository_id: str | None
-    imported_commit_sha: str | None
+__all__ = [
+    "EngineImporter",
+    "ImportResult",
+    "RepositoryImportError",
+    "engine_importer",
+    "ensure_project_snapshot",
+]
 
 
 class EngineImporter(Protocol):
@@ -37,13 +36,31 @@ class EngineImporter(Protocol):
         """Import owner/repo synchronously or raise RepositoryImportError."""
         ...
 
+    def ensure_snapshot(
+        self,
+        owner: str,
+        repo: str,
+        imported_commit_sha: str | None,
+        repository_id: str | None = None,
+    ) -> ImportResult:
+        """Re-import on demand after ephemeral storage is wiped."""
+        ...
 
-class NullEngineImporter:
-    """Pre-spike placeholder: imports nothing. See module docstring — the
-    null SHA here is not the contract's unresolved-SHA state."""
 
-    def import_repository(self, owner: str, repo: str) -> ImportResult:
-        return ImportResult(repository_id=None, imported_commit_sha=None)
+engine_importer: EngineImporter = GitHubEngineImporter()
 
 
-engine_importer: EngineImporter = NullEngineImporter()
+def ensure_project_snapshot(project) -> ImportResult:
+    """Restore a project's snapshot from its durable Project row.
+
+    The Project row (Postgres) survives ephemeral-storage wipes that
+    take both the snapshot and its metadata sidecar, so re-import is
+    driven from ``github_owner`` / ``github_repo`` /
+    ``imported_commit_sha`` / ``repository_id`` stored on the row.
+    """
+    return engine_importer.ensure_snapshot(
+        project.github_owner,
+        project.github_repo,
+        project.imported_commit_sha,
+        repository_id=project.repository_id,
+    )
