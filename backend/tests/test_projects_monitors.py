@@ -93,3 +93,23 @@ def test_public_access_bypasses_access_key(client) -> None:
     finally:
         object.__setattr__(security.settings, "access_key", None)
         object.__setattr__(security.settings, "public_access", False)
+
+def test_duplicate_project_rejected_409(client, project) -> None:
+    response = client.post(
+        "/projects",
+        json={
+            "name": "DeployWatch again",
+            "github_url": "https://github.com/Owner/REPO",
+            "production_url": "https://example.onrender.com",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "duplicate_project"
+
+
+def test_delete_project_removes_it(client, project) -> None:
+    response = client.delete(f"/projects/{project['id']}")
+    assert response.status_code == 200
+    assert response.json()["deleted"] == project["id"]
+    assert client.get(f"/projects/{project['id']}").status_code == 404
+    assert client.delete(f"/projects/{project['id']}").status_code == 404

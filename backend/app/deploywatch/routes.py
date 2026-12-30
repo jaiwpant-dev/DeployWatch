@@ -24,7 +24,8 @@ from fastapi import (
     Request,
     Response,
 )
-from sqlalchemy import select
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -38,7 +39,15 @@ from app.deploywatch.deployments import (
     sweep_pending_smoke,
 )
 from app.deploywatch.engine_hook import RepositoryImportError, engine_importer
-from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
+from app.deploywatch.models import (
+    Check,
+    Deployment,
+    Incident,
+    Investigation,
+    Monitor,
+    Project,
+    SmokeAttempt,
+)
 from app.deploywatch.schemas import DeploymentCreate, MonitorCreate, ProjectCreate, iso
 from app.deploywatch.services import deployment_dict, project_health
 from app.deploywatch.timeline import project_timeline
@@ -107,6 +116,20 @@ def _get_project(db: Session, project_id: str) -> Project:
 @router.post("/projects", status_code=201, dependencies=[Depends(require_access_key)])
 def create_project(payload: ProjectCreate, db: DbSession) -> dict:
     owner, repo = parse_github_url(payload.github_url)
+    # One project per GitHub repository (case-insensitive): re-adding the
+    # same repo created duplicate dashboard entries with split monitors.
+    existing = db.scalar(
+        select(Project).where(
+            func.lower(Project.github_owner) == owner.lower(),
+            func.lower(Project.github_repo) == repo.lower(),
+        )
+    )
+    if existing is not None:
+        raise ApiError(
+            409,
+            "duplicate_project",
+            f"Project for {owner}/{repo} already exists (id {existing.id}).",
+        )
     production = urlparse(payload.production_url)
     if production.scheme not in ("http", "https") or not production.hostname:
         raise ApiError(422, "invalid_production_url", "production_url must be http(s).")
@@ -159,6 +182,69 @@ def get_project(project_id: str, db: DbSession) -> dict:
     body["health"] = project_health(db, project)
     body["latest_deployment"] = deployment_dict(latest) if latest else None
     return body
+
+
+@router.delete(
+    "/projects/{project_id}", dependencies=[Depends(require_access_key)]
+)
+def delete_project(project_id: str, db: DbSession) -> dict:
+    """Delete a project and its owned rows (duplicate cleanup path).
+
+    Manual cascade in FK order; no DB-level ON DELETE exists. Returns
+    what was removed so cleanup is auditable, never silent.
+    """
+    project = _get_project(db, project_id)
+    monitor_ids = list(
+        db.scalars(select(Monitor.id).where(Monitor.project_id == project.id)).all()
+    )
+    deployment_ids = list(
+        db.scalars(
+            select(Deployment.id).where(Deployment.project_id == project.id)
+        ).all()
+    )
+    incident_ids = (
+        list(
+            db.scalars(
+                select(Incident.id).where(Incident.monitor_id.in_(monitor_ids))
+            ).all()
+        )
+        if monitor_ids
+        else []
+    )
+    counts = {}
+    if incident_ids:
+        counts["investigations"] = db.execute(
+            sql_delete(Investigation).where(
+                Investigation.incident_id.in_(incident_ids)
+            )
+        ).rowcount
+    if deployment_ids:
+        counts["investigations"] = counts.get("investigations", 0) + db.execute(
+            sql_delete(Investigation).where(
+                Investigation.suspected_deployment_id.in_(deployment_ids)
+            )
+        ).rowcount
+        counts["smoke_attempts"] = db.execute(
+            sql_delete(SmokeAttempt).where(
+                SmokeAttempt.deployment_id.in_(deployment_ids)
+            )
+        ).rowcount
+    if monitor_ids:
+        counts["checks"] = db.execute(
+            sql_delete(Check).where(Check.monitor_id.in_(monitor_ids))
+        ).rowcount
+        counts["incidents"] = db.execute(
+            sql_delete(Incident).where(Incident.monitor_id.in_(monitor_ids))
+        ).rowcount
+    counts["deployments"] = db.execute(
+        sql_delete(Deployment).where(Deployment.project_id == project.id)
+    ).rowcount
+    counts["monitors"] = db.execute(
+        sql_delete(Monitor).where(Monitor.project_id == project.id)
+    ).rowcount
+    db.delete(project)
+    db.commit()
+    return {"deleted": project_id, "removed": counts}
 
 
 @router.post(
