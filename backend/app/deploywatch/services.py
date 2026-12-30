@@ -33,12 +33,14 @@ def project_health(db: Session, project: Project, now: datetime | None = None) -
     ).all()
     checks: list[Check] = []
     if monitor_ids:
+        # Only the 7d window is ever reported; never load all history.
         checks = list(
             db.scalars(
                 select(Check)
                 .where(
                     Check.monitor_id.in_(monitor_ids),
                     Check.is_smoke.is_(False),
+                    Check.checked_at >= moment - timedelta(days=7),
                 )
                 .order_by(Check.checked_at)
             ).all()
@@ -73,9 +75,19 @@ def project_health(db: Session, project: Project, now: datetime | None = None) -
                 )
             ).all()
         )
-    if open_incidents:
+    # State follows the latest regular check per monitor, and only
+    # while it is fresh (2 checker intervals + grace). A stale or
+    # failed latest check must never render as operational.
+    latest_by_monitor: dict[str, Check] = {}
+    for check in checks:
+        latest_by_monitor[check.monitor_id] = check
+    fresh_cutoff = moment - timedelta(minutes=20)
+    fresh = [
+        c for c in latest_by_monitor.values() if _aware(c.checked_at) >= fresh_cutoff
+    ]
+    if open_incidents or (fresh and not all(c.ok for c in fresh)):
         state = "down"
-    elif checks:
+    elif fresh:
         state = "up"
     else:
         state = "unknown"
