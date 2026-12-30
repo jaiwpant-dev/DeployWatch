@@ -142,7 +142,7 @@ def test_validation_gaps_closed(client, project, monkeypatch) -> None:
     }).status_code == 422
     assert client.post(f"/projects/{pid}/monitors", json={
         "name": "   ", "url": "https://example.com",
-    }).status_code in (201, 422)  # name strip handled below if created
+    }).status_code == 422
     assert client.post("/projects", json={
         "name": "x", "github_url": "https://github.com/o/r",
         "production_url": "http://127.0.0.1:8000",
@@ -173,3 +173,11 @@ def test_update_project_and_delete_monitor(client, project, monkeypatch) -> None
     deleted = client.delete(f"/projects/{pid}/monitors/{created['id']}")
     assert deleted.status_code == 200
     assert client.get(f"/projects/{pid}/monitors").json()["monitors"] == []
+
+
+def test_patch_rejects_github_production_url(client, project) -> None:
+    pid = project["id"]
+    for url in ("https://github.com/o/r", "https://www.github.com/o/r"):
+        response = client.patch(f"/projects/{pid}", json={"production_url": url})
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_production_url"

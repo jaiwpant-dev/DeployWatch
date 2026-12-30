@@ -134,9 +134,16 @@ def _reject_private_host(url: str) -> None:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return
-    if not ip.is_global:
-        raise ApiError(422, "unsafe_url", "production_url must be a public URL.")
+        pass
+    else:
+        if not ip.is_global:
+            raise ApiError(422, "unsafe_url", "production_url must be a public URL.")
+    if host in ("github.com", "www.github.com"):
+        raise ApiError(
+            422,
+            "invalid_production_url",
+            "production_url must be the deployed site, not the GitHub repo.",
+        )
 
 
 @router.post("/projects", status_code=201, dependencies=[Depends(require_access_key)])
@@ -157,13 +164,6 @@ def create_project(payload: ProjectCreate, db: DbSession) -> dict:
             f"Project for {owner}/{repo} already exists (id {existing.id}).",
         )
     _reject_private_host(payload.production_url)
-    production = urlparse(payload.production_url.strip())
-    if production.hostname in ("github.com", "www.github.com"):
-        raise ApiError(
-            422,
-            "invalid_production_url",
-            "production_url must be the deployed site, not the GitHub repo.",
-        )
     try:
         result = engine_importer.import_repository(owner, repo)
     except RepositoryImportError as exc:
@@ -349,7 +349,7 @@ def create_monitor(
     duplicate = db.scalar(
         select(Monitor).where(
             Monitor.project_id == project.id,
-            func.lower(Monitor.url) == payload.url.strip().lower(),
+            func.rtrim(func.lower(Monitor.url), "/") == payload.url.strip().lower().rstrip("/"),
         )
     )
     if duplicate is not None:

@@ -27,7 +27,10 @@ class ProjectCreate(BaseModel):
     github_url: str = Field(min_length=1, max_length=500)
     production_url: str = Field(min_length=1, max_length=500)
 
-    _strip_name = field_validator("name")(_nonblank.__func__ if hasattr(_nonblank, "__func__") else classmethod(lambda cls, v: _nonblank(v)))
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        return _nonblank(value)
 
 
 class ProjectUpdate(BaseModel):
@@ -42,6 +45,11 @@ class MonitorCreate(BaseModel):
     url: str = Field(min_length=1, max_length=1000)
     expected_status: int = Field(default=200, ge=100, le=599)
     keyword: str | None = Field(default=None, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        return _nonblank(value)
 
 
 class DeploymentCreate(BaseModel):
