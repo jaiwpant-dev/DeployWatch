@@ -225,10 +225,60 @@ def resolve_commit_sha(
         except (URLError, TimeoutError, OSError, ValueError) as exc:
             logger.warning("SHA resolution failed for %s/%s: %s", owner, repo, exc)
             payload = None
-    if payload is None:
+    if payload is not None:
+        sha = payload.get("sha") if isinstance(payload, dict) else None
+        if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha):
+            return sha
+    # Fallback: git smart-HTTP ref advertisement. The REST API's
+    # unauthenticated rate limit is per-egress-IP, so on shared
+    # hosting (Render free tier) it is exhausted by other tenants and
+    # SHA resolution kept failing even though the repo is public.
+    # info/refs is not API-rate-limited and needs no token.
+    return _resolve_sha_via_git_refs(owner, repo, ref, opener=opener)
+
+
+def _resolve_sha_via_git_refs(owner, repo, ref, *, opener=urlopen):
+    """Exact commit SHA from ``git-upload-pack`` ref advertisement.
+
+    Parses pkt-lines: ``<sha> HEAD`` for the default branch, or
+    ``<sha> refs/heads/<ref>`` / ``refs/tags/<ref>`` (preferring the
+    peeled ``^{}`` line for annotated tags). Returns None on failure.
+    """
+    request = Request(
+        f"https://github.com/{quote(owner)}/{quote(repo)}"
+        "/info/refs?service=git-upload-pack",
+        headers={"User-Agent": "DeployWatch-Engine/0.1"},
+    )
+    try:
+        with opener(request, timeout=GITHUB_API_TIMEOUT_SECONDS) as response:
+            raw = response.read(1024 * 1024)
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        logger.warning("Git-refs SHA resolution failed for %s/%s: %s", owner, repo, exc)
         return None
-    sha = payload.get("sha") if isinstance(payload, dict) else None
-    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+    refs: dict[str, str] = {}
+    pos = 0
+    while pos + 4 <= len(raw):
+        try:
+            length = int(raw[pos:pos + 4], 16)
+        except ValueError:
+            break
+        if length == 0:
+            pos += 4
+            continue
+        line = raw[pos + 4:pos + length].decode("utf-8", "replace").strip()
+        pos += length
+        # First ref line carries capabilities after a NUL byte.
+        line = line.split("\x00", 1)[0].strip()
+        match = re.fullmatch(r"([0-9a-f]{40}) (\S+)", line)
+        if match:
+            refs[match.group(2)] = match.group(1)
+    if ref is None:
+        return refs.get("HEAD")
+    return (
+        refs.get(f"refs/tags/{ref}^{{}}")
+        or refs.get(f"refs/heads/{ref}")
+        or refs.get(f"refs/tags/{ref}")
+    )
 
 
 class GitHubEngineImporter:
