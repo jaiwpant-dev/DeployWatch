@@ -36,7 +36,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="DeployWatch API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(
+    title="DeployWatch API",
+    version="1.0.0",
+    lifespan=lifespan,
+    # Interactive docs advertise the internal surface; keep them for
+    # local development only, not on the public demo deployment.
+    docs_url=None if settings.public_access else "/docs",
+    redoc_url=None if settings.public_access else "/redoc",
+)
 
 # Dashboard and engine page run on their own origin; origins are
 # explicit, never "*". Both env names are honoured during the
