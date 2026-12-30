@@ -9,10 +9,12 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from app.engine import routes as engine_routes
 from app.engine.config import EngineSettings, get_engine_settings
 from app.engine.errors import EngineError
 from app.engine.importer import GitHubEngineImporter
-from app.engine.routes import search_repository
+from app.engine.routes import get_repository_map, search_repository
+from app.engine.storage import read_metadata
 
 
 def make_zip(entries):
@@ -89,6 +91,39 @@ class EngineFixTests(unittest.TestCase):
         )
         self.assertEqual(refreshed.imported_commit_sha, SHA2)
         self.assertEqual(refreshed.repository_id, result.repository_id)
+
+    def test_map_heals_null_sha_snapshot_and_backfills(self):
+        # Snapshot imported before SHA resolution: metadata + Project
+        # row SHA null. A plain map GET must heal it exactly once
+        # instead of serving the null-SHA snapshot forever.
+        self.sha = None
+        result = self.imp.import_repository("o", "repo")
+        self.assertIsNone(result.imported_commit_sha)
+        self.sha = SHA2
+        self.zip = ZIP2
+        backfilled = []
+        orig_importer = engine_routes.GitHubEngineImporter
+        orig_backfill = engine_routes._backfill_project_sha
+        engine_routes.GitHubEngineImporter = lambda settings=None: self.imp
+        engine_routes._backfill_project_sha = (
+            lambda repo_id, sha: backfilled.append((repo_id, sha))
+        )
+        engine_routes._heal_attempted.discard(result.repository_id)
+        engine_routes._backfilled.discard(result.repository_id)
+        try:
+            response = get_repository_map(result.repository_id)
+            downloads = self.downloads
+            again = get_repository_map(result.repository_id)
+        finally:
+            engine_routes.GitHubEngineImporter = orig_importer
+            engine_routes._backfill_project_sha = orig_backfill
+        self.assertEqual(response.imported_commit_sha, SHA2)
+        self.assertEqual(again.imported_commit_sha, SHA2)
+        self.assertEqual(backfilled, [(result.repository_id, SHA2)])
+        # Second map serves the healed snapshot, no repeat download.
+        self.assertEqual(self.downloads, downloads)
+        metadata = read_metadata(Path(self.tmp.name), result.repository_id)
+        self.assertEqual(metadata["imported_commit_sha"], SHA2)
 
     def test_refresh_replaces_stale_and_noops_when_current(self):
         result = self.imp.import_repository("o", "repo")
