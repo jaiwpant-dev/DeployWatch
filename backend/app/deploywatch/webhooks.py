@@ -26,6 +26,7 @@ import hmac
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -128,7 +129,13 @@ def process_webhook(
         return [], True
     record = WebhookEvent(delivery_id=delivery_id, event=event, payload=payload)
     db.add(record)
-    db.commit()  # stored before processing, per contract
+    try:
+        db.commit()
+    except IntegrityError:
+        # Concurrent duplicate delivery won the unique constraint:
+        # acknowledge as duplicate instead of 500 (report L5).
+        db.rollback()
+        return [], True  # stored before processing, per contract
 
     spec = None
     if event == "push":

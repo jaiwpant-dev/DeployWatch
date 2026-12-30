@@ -38,7 +38,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="DeployWatch API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(
+    title="DeployWatch API",
+    version="1.0.0",
+    lifespan=lifespan,
+    # Interactive docs advertise the internal surface; keep them for
+    # local development only, not on the public demo deployment.
+    docs_url=None if settings.public_access else "/docs",
+    redoc_url=None if settings.public_access else "/redoc",
+)
 
 # Dashboard and engine page run on their own origin; origins are
 # explicit, never "*". Both env names are honoured during the
@@ -50,7 +58,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-Access-Key"],
 )
 
