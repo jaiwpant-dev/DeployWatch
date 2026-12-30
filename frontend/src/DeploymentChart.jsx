@@ -1,0 +1,404 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api.js";
+
+// Deployment chart (Phase 2 overlay): one timeline, three honest layers.
+//
+// - Latency as a median/p95 band. Buckets with no usable samples are
+//   gaps in the band, never interpolated. Cold starts are marked, not
+//   folded into the band. There is no raw latency line.
+// - One node per deployment: green only on smoke pass, definite red
+//   only on smoke failure, amber while smoke is pending. A deployment
+//   an incident followed carries a "suspected" label — suspicion,
+//   never blame.
+// - Incident markers on the same timeline.
+//
+// Clicking a node selects the deployment and shows its detail plus the
+// changed-files panel. Highlighting those files on the code flowchart
+// map (the FlowMap `highlightedPaths` prop) lands with the engine
+// wiring; `onSelectDeployment` is the seam the map will consume.
+
+const WIDTH = 960;
+const HEIGHT = 360;
+const PAD = { left: 56, right: 16, top: 18, bottom: 64 };
+const PLOT_W = WIDTH - PAD.left - PAD.right;
+const PLOT_H = HEIGHT - PAD.top - PAD.bottom;
+const NODE_Y = PAD.top + PLOT_H + 26;
+
+function fmtTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+function fmtTick(ms, range) {
+  const date = new Date(ms);
+  return range === "7d"
+    ? date.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+function shortSha(sha) {
+  return sha ? sha.slice(0, 7) : "—";
+}
+
+const NODE_FILL = { passed: "#2dd4bf", failed: "#f87171", pending: "#0d1626" };
+const NODE_STROKE = { passed: "#0f766e", failed: "#f87171", pending: "#fbbf24" };
+
+export default function DeploymentChart({ projectId, onSelectDeployment }) {
+  const [range, setRange] = useState("24h");
+  const [timeline, setTimeline] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const body = await api.getTimeline(projectId, range);
+      setTimeline(body);
+      setSelectedId((current) =>
+        body.deployments.some((d) => d.id === current)
+          ? current
+          : body.deployments[body.deployments.length - 1]?.id || null,
+      );
+    } catch (err) {
+      setError(err.message);
+      setTimeline(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId, range]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const selected = useMemo(
+    () => timeline?.deployments.find((d) => d.id === selectedId) || null,
+    [timeline, selectedId],
+  );
+
+  useEffect(() => {
+    if (onSelectDeployment) onSelectDeployment(selected);
+  }, [selected, onSelectDeployment]);
+
+  const geometry = useMemo(() => {
+    if (!timeline) return null;
+    const start = new Date(timeline.window_start).getTime();
+    const end = new Date(timeline.window_end).getTime();
+    const x = (value) =>
+      PAD.left + ((new Date(value).getTime() - start) / (end - start)) * PLOT_W;
+    const maxP95 = Math.max(
+      100,
+      ...timeline.latency_buckets.map((b) => b.p95_ms || 0),
+    );
+    const yMax = maxP95 * 1.15;
+    const y = (ms) => PAD.top + PLOT_H - (ms / yMax) * PLOT_H;
+
+    // Band segments break at gap buckets (null median/p95).
+    const segments = [];
+    let current = [];
+    for (const bucket of timeline.latency_buckets) {
+      if (bucket.median_ms == null || bucket.p95_ms == null) {
+        if (current.length) segments.push(current);
+        current = [];
+      } else {
+        const mid =
+          (new Date(bucket.bucket_start).getTime() +
+            new Date(bucket.bucket_end).getTime()) /
+          2;
+        current.push({ x: x(mid), median: bucket.median_ms, p95: bucket.p95_ms });
+      }
+    }
+    if (current.length) segments.push(current);
+
+    const ticks = Array.from({ length: 7 }, (_, i) => start + ((end - start) * i) / 6);
+    return { start, end, x, y, yMax, segments, ticks };
+  }, [timeline]);
+
+  const hasData =
+    timeline &&
+    (timeline.deployments.length > 0 ||
+      timeline.incidents.length > 0 ||
+      timeline.latency_buckets.some((b) => b.check_count > 0));
+
+  return (
+    <section className="card chart-card">
+      <div className="chart-head">
+        <div>
+          <h3>Deployment timeline</h3>
+          <p className="muted small">
+            What happened, and when. Latency is a median/p95 band with cold
+            starts marked and gaps shown as gaps. Green means the smoke check
+            passed; red means it definitely failed. An incident after a
+            deployment is labelled suspected, never blamed.
+          </p>
+        </div>
+        <div className="chart-controls" role="group" aria-label="Timeline range">
+          {["24h", "7d"].map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={range === value ? "" : "ghost"}
+              onClick={() => setRange(value)}
+            >
+              {value}
+            </button>
+          ))}
+          <button type="button" className="ghost" onClick={load}>
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {loading && <p className="muted">Loading timeline…</p>}
+      {error && <div className="banner banner-error">{error}</div>}
+      {!loading && !error && timeline && !hasData && (
+        <p className="muted">
+          Nothing on this timeline yet. Once monitors record checks and a
+          deployment is marked, the latency band, deployment nodes, and any
+          incident markers appear here.
+        </p>
+      )}
+
+      {!loading && !error && timeline && hasData && geometry && (
+        <>
+          <svg
+            className="deployment-chart"
+            viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+            role="img"
+            aria-label={`Deployment timeline for the last ${range}: ${timeline.deployments.length} deployments, ${timeline.incidents.length} incidents`}
+          >
+            {/* Latency gridlines */}
+            {[0, 0.5, 1].map((fraction) => {
+              const ms = geometry.yMax * fraction;
+              const yy = geometry.y(ms);
+              return (
+                <g key={fraction}>
+                  <line x1={PAD.left} x2={WIDTH - PAD.right} y1={yy} y2={yy} className="chart-grid" />
+                  <text x={PAD.left - 8} y={yy + 4} textAnchor="end" className="chart-label">
+                    {Math.round(ms)} ms
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Median/p95 band, broken at gaps */}
+            {geometry.segments.map((segment, index) => {
+              const top = segment.map((p) => `${p.x},${geometry.y(p.p95)}`).join(" ");
+              const bottom = [...segment]
+                .reverse()
+                .map((p) => `${p.x},${geometry.y(p.median)}`)
+                .join(" ");
+              const medianLine = segment
+                .map((p) => `${p.x},${geometry.y(p.median)}`)
+                .join(" ");
+              return (
+                <g key={index}>
+                  {segment.length > 1 && (
+                    <polygon points={`${top} ${bottom}`} className="chart-band" />
+                  )}
+                  {segment.length > 1 ? (
+                    <polyline points={medianLine} className="chart-median" />
+                  ) : (
+                    <circle
+                      cx={segment[0].x}
+                      cy={geometry.y(segment[0].median)}
+                      r={3}
+                      className="chart-median-dot"
+                    />
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Cold-start marks */}
+            {timeline.latency_buckets.flatMap((bucket) =>
+              bucket.cold_start_marks.map((mark) => (
+                <path
+                  key={mark}
+                  d={`M ${geometry.x(mark)} ${PAD.top + 2} l 5 8 l -10 0 z`}
+                  className="chart-cold"
+                >
+                  <title>Cold start at {fmtTime(mark)} (excluded from the band)</title>
+                </path>
+              )),
+            )}
+
+            {/* Incident markers */}
+            {timeline.incidents.map((incident) => {
+              const openedX = geometry.x(incident.opened_at);
+              if (openedX < PAD.left || openedX > WIDTH - PAD.right) return null;
+              return (
+                <g key={incident.id}>
+                  <line
+                    x1={openedX}
+                    x2={openedX}
+                    y1={PAD.top}
+                    y2={NODE_Y}
+                    className="chart-incident-line"
+                  />
+                  <path
+                    d={`M ${openedX} ${PAD.top + PLOT_H - 2} l 6 10 l -12 0 z`}
+                    className="chart-incident"
+                  >
+                    <title>
+                      Incident opened {fmtTime(incident.opened_at)}
+                      {incident.suspected_deployment_id
+                        ? " — a recent deployment is suspected"
+                        : ""}
+                    </title>
+                  </path>
+                  {incident.closed_at && (
+                    <circle
+                      cx={geometry.x(incident.closed_at)}
+                      cy={PAD.top + PLOT_H - 2}
+                      r={3.5}
+                      className="chart-incident-closed"
+                    >
+                      <title>Incident closed {fmtTime(incident.closed_at)}</title>
+                    </circle>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Deployment node rail */}
+            <line
+              x1={PAD.left}
+              x2={WIDTH - PAD.right}
+              y1={NODE_Y}
+              y2={NODE_Y}
+              className="chart-rail"
+            />
+            {timeline.deployments.map((deployment) => {
+              const cx = geometry.x(deployment.deployed_at);
+              const isSelected = deployment.id === selectedId;
+              return (
+                <g
+                  key={deployment.id}
+                  className="chart-node"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Deployment ${shortSha(deployment.commit_sha)}, smoke ${deployment.smoke_status}${deployment.suspected ? ", suspected" : ""}`}
+                  onClick={() => setSelectedId(deployment.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedId(deployment.id);
+                    }
+                  }}
+                >
+                  <title>
+                    {shortSha(deployment.commit_sha)} · {fmtTime(deployment.deployed_at)} ·
+                    smoke {deployment.smoke_status}
+                    {deployment.suspected ? " · suspected" : ""}
+                  </title>
+                  {deployment.suspected && (
+                    <circle cx={cx} cy={NODE_Y} r={13} className="chart-suspected-halo" />
+                  )}
+                  {isSelected && (
+                    <circle cx={cx} cy={NODE_Y} r={11} className="chart-selected-ring" />
+                  )}
+                  <circle
+                    cx={cx}
+                    cy={NODE_Y}
+                    r={7}
+                    fill={NODE_FILL[deployment.smoke_status] || NODE_FILL.pending}
+                    stroke={NODE_STROKE[deployment.smoke_status] || NODE_STROKE.pending}
+                    strokeWidth={2.5}
+                  />
+                  {deployment.suspected && (
+                    <text x={cx} y={NODE_Y + 30} textAnchor="middle" className="chart-suspected-label">
+                      suspected
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Time axis */}
+            {geometry.ticks.map((tick) => (
+              <text
+                key={tick}
+                x={geometry.x(tick)}
+                y={HEIGHT - 8}
+                textAnchor="middle"
+                className="chart-label"
+              >
+                {fmtTick(tick, range)}
+              </text>
+            ))}
+          </svg>
+
+          <ul className="chart-legend muted small">
+            <li><span className="legend-node legend-passed" /> Smoke passed</li>
+            <li><span className="legend-node legend-failed" /> Smoke failed</li>
+            <li><span className="legend-node legend-pending" /> Smoke pending</li>
+            <li><span className="legend-suspected" /> Suspected (incident followed)</li>
+            <li><span className="legend-incident" /> Incident opened</li>
+            <li><span className="legend-cold" /> Cold start</li>
+            <li>Band: median to p95 latency</li>
+          </ul>
+
+          {selected ? (
+            <div className="chart-detail">
+              <div>
+                <h4>
+                  Deployment <code>{shortSha(selected.commit_sha)}</code>
+                  {selected.suspected && (
+                    <span className="badge badge-smoke-pending">suspected</span>
+                  )}
+                </h4>
+                <p className="muted small">
+                  {selected.branch || "—"} · {selected.source} · deployed{" "}
+                  {fmtTime(selected.deployed_at)} · smoke {selected.smoke_status}
+                  {selected.smoke_checked_at
+                    ? ` (checked ${fmtTime(selected.smoke_checked_at)})`
+                    : ""}
+                </p>
+                {(selected.message || selected.note) && (
+                  <p className="muted">{selected.message || selected.note}</p>
+                )}
+                {selected.suspected && (
+                  <p className="muted small">
+                    An incident opened after this deployment, so it is labelled
+                    suspected. That is suspicion, not blame — investigation
+                    checks the evidence before pointing at code.
+                  </p>
+                )}
+              </div>
+              <div className="chart-changed">
+                <h4>Changed files</h4>
+                <p className="muted small">
+                  Compare {shortSha(selected.compare_range?.base_sha)} →{" "}
+                  {shortSha(selected.compare_range?.head_sha)}
+                </p>
+                {Array.isArray(selected.changed_files) &&
+                selected.changed_files.length > 0 ? (
+                  <ul className="smoke-list">
+                    {selected.changed_files.map((path) => (
+                      <li key={path}>
+                        <code>{path}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted small">
+                    Changed files are not recorded for this deployment yet.
+                    Highlighting them on the code flowchart map arrives with
+                    the engine wiring.
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="muted small">
+              No deployment in this window. Widen the range or record a
+              deployment to see its node here.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

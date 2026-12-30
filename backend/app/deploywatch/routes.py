@@ -37,6 +37,7 @@ from app.deploywatch.engine_hook import RepositoryImportError, engine_importer
 from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
 from app.deploywatch.schemas import DeploymentCreate, MonitorCreate, ProjectCreate, iso
 from app.deploywatch.services import deployment_dict, project_health
+from app.deploywatch.timeline import project_timeline
 from app.deploywatch.webhooks import process_webhook, verify_signature
 
 router = APIRouter()
@@ -301,6 +302,22 @@ def list_deployments(project_id: str, db: DbSession) -> dict:
         .order_by(Deployment.created_at.desc(), Deployment.id.desc())
     ).all()
     return {"deployments": [deployment_dict(d) for d in deployments]}
+
+
+@router.get("/projects/{project_id}/timeline")
+def get_timeline(
+    project_id: str,
+    db: DbSession,
+    range_: str = Query(default="24h", alias="range", pattern="^(24h|7d)$"),
+) -> dict:
+    """Deployment chart data in one read (additive; no frozen shape changes).
+
+    Deployments as timeline nodes, incidents as markers, and latency as
+    median/p95 buckets with cold-start marks and gaps preserved as null
+    buckets. See deploywatch/timeline.py for the labelling rules.
+    """
+    project = _get_project(db, project_id)
+    return project_timeline(db, project, range_)
 
 
 @router.post("/webhooks/github", status_code=202)

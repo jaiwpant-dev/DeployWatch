@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { accessKey, api, saveAccessKey } from "./api.js";
+import DeploymentChart from "./DeploymentChart.jsx";
 
-// DeployWatch dashboard shell (Phase 1 slice 2): project list, health,
-// monitors, incidents, and the deployments timeline list with smoke
-// status. The deployment chart overlay and investigation view arrive in
-// later phases; nothing here is a placeholder button.
+// DeployWatch dashboard: project list, health, the deployment timeline
+// chart above the deployments list (when did what happen, then the
+// detail), monitors, and incidents. The code flowchart map below the
+// chart and the investigation view arrive with the engine wiring;
+// nothing here is a placeholder button.
 
 function fmtTime(value) {
   if (!value) return "—";
@@ -188,6 +190,8 @@ export default function App() {
                 <strong>{shortSha(detail.latest_deployment?.commit_sha)}</strong>
                 <small>{fmtTime(detail.latest_deployment?.deployed_at)}</small></div>
             </section>
+
+            <DeploymentChart projectId={detail.id} />
 
             <section className="card">
               <h3>Monitors</h3>
