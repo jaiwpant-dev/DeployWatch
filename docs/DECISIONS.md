@@ -144,3 +144,12 @@ One dated line per decision. Newest first.
   (hh/Neeraj/either) per step, secrets locations, and the still-open
   checker-cron decision as an explicit developer item — the
   checklist does not settle it.
+
+- 2026-12-30 — Explicit smoke marker (PR #5 review fix): timeline
+  latency band filtered smoke checks via `deployment_id IS NULL`, but
+  the regular checker stamps the latest deployment on ordinary checks,
+  so the band emptied after the first deployment. Checks now carry
+  `is_smoke` (Alembic `0003_check_is_smoke`, migrate before deploying
+  the code); the band and smoke `prev_latency_ms` filter on it.
+  `deployment_id` stamping is kept for deployment linkage. Historical
+  smoke rows default to `is_smoke=false`.

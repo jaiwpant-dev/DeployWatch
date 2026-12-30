@@ -95,6 +95,10 @@ def test_stamp_then_upgrade_for_create_all_era_database(tmp_path, monkeypatch):
     ]
     Base.metadata.create_all(engine, tables=legacy_tables)
     with engine.connect() as connection:
+        # The create_all-era checks table also predates is_smoke (0003).
+        connection.execute(text("ALTER TABLE checks DROP COLUMN is_smoke"))
+        connection.commit()
+    with engine.connect() as connection:
         connection.execute(
             text(
                 "INSERT INTO projects (id, name, github_owner, github_repo,"
@@ -111,6 +115,7 @@ def test_stamp_then_upgrade_for_create_all_era_database(tmp_path, monkeypatch):
 
     schema = _schema(url)
     assert "smoke_attempts" in schema
+    assert "is_smoke" in schema["checks"]["columns"]
     engine = create_engine(url)
     with engine.connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM projects")).scalar() == 1
