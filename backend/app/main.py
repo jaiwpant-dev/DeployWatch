@@ -91,8 +91,7 @@ async def handle_unexpected_error(_: Request, exc: Exception) -> JSONResponse:
 
 app.include_router(deploywatch_router)
 app.include_router(engine_router)
-# Honest 501 stub until Neeraj's investigation service is wired in;
-# the contract paths exist so the dashboard never guesses.
+# Investigation service: correlation + cited evidence per contract.
 app.include_router(investigation_router)
 
 

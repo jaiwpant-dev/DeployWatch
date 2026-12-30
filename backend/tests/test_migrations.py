@@ -91,7 +91,7 @@ def test_stamp_then_upgrade_for_create_all_era_database(tmp_path, monkeypatch):
     legacy_tables = [
         table
         for name, table in Base.metadata.tables.items()
-        if name != "smoke_attempts"
+        if name not in {"smoke_attempts", "investigations"}
     ]
     Base.metadata.create_all(engine, tables=legacy_tables)
     with engine.connect() as connection:
@@ -115,6 +115,7 @@ def test_stamp_then_upgrade_for_create_all_era_database(tmp_path, monkeypatch):
 
     schema = _schema(url)
     assert "smoke_attempts" in schema
+    assert "investigations" in schema
     assert "is_smoke" in schema["checks"]["columns"]
     engine = create_engine(url)
     with engine.connect() as connection:

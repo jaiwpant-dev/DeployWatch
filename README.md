@@ -55,14 +55,14 @@ Honest status, no placeholders dressed up as features:
   checker cron schedule is deliberately not enabled yet; that is a
   pending developer decision documented in the runbook.
 
-**Being connected**
+**Investigation**
 
-- The failure-investigation service (changed files for the suspected
-  deployment, affected modules with reasons, check-first order,
-  `path:line` citations, confidence). The dashboard panel already
-  consumes the frozen contract shape; until the service is wired in,
-  the API answers an honest `501 investigation_not_available` and the
-  panel says so instead of fabricating evidence.
+- The failure-investigation service is wired on the frozen contract
+  paths: changed files for the suspected deployment, affected modules
+  with reasons, check-first order, `path:line` citations, confidence,
+  and an optional citation-validated LLM hypothesis (without a
+  configured LLM it honestly reports deterministic evidence only).
+  Results persist per incident; suspected is suspicion, never blame.
 - Highlighting changed files on the CodeSense flowchart code map
   (the dashboard state seam is ready; it lights up with the engine
   wiring).
@@ -171,7 +171,7 @@ backend/
     deploywatch/    projects, monitors, checker, incidents,
                     deployments, smoke checks, timeline
     engine/         CodeSense engine module
-    investigation/  failure investigation (service being connected)
+    investigation/  failure investigation, cited evidence, LLM hypothesis
   alembic/          production schema migrations
   scripts/          local helpers (demo seed)
   tests/            pytest suite
