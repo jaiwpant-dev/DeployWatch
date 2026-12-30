@@ -1,8 +1,12 @@
 """Health summaries computed from recorded checks.
 
-Uptime is computed only from checks that actually ran; gaps are no-data,
-never silently counted as up or down. Latency is a median/p95 band over
-the last 24 hours excluding cold-start checks.
+Uptime is computed only from regular checker checks that actually ran;
+gaps are no-data, never silently counted as up or down. Smoke checks
+(``is_smoke``) are deployment evidence, not monitoring samples, so they
+never enter uptime, latency, or the derived state — a failed smoke run
+must not drag uptime down, and a project with only smoke checks is
+honestly ``unknown`` with null uptime/latency. Latency is a median/p95
+band over the last 24 hours excluding cold-start checks.
 """
 
 from __future__ import annotations
@@ -32,7 +36,10 @@ def project_health(db: Session, project: Project, now: datetime | None = None) -
         checks = list(
             db.scalars(
                 select(Check)
-                .where(Check.monitor_id.in_(monitor_ids))
+                .where(
+                    Check.monitor_id.in_(monitor_ids),
+                    Check.is_smoke.is_(False),
+                )
                 .order_by(Check.checked_at)
             ).all()
         )
