@@ -4,8 +4,8 @@ This contract covers the DeployWatch, investigation, and internal endpoints
 of the new joint repository. The `engine/` module (repository import,
 flowchart map, search, citation grounding) is internal in Phase 1; its
 frontend-facing endpoints are defined during the engine-integration spike
-and added here by joint agreement before the deployment chart depends on
-them. The investigation data shape below is frozen first, before parallel
+and added to this contract in the spike PR itself, by joint agreement,
+before the deployment chart depends on them. The investigation data shape below is frozen first, before parallel
 work builds on it. After the freeze, changes to this contract require both
 developers' approval.
 
@@ -27,6 +27,17 @@ Timestamps are ISO 8601 UTC. IDs are UUIDs.
 ```
 `imported_commit_sha` records the exact snapshot held by the engine module,
 so it can be re-imported if ephemeral hosting storage is wiped.
+
+Project creation imports the repository **synchronously**: the response waits
+for the import, which typically takes a few seconds and can take tens of
+seconds for a large repository, so clients must allow a generous timeout and
+show progress. If the import itself fails (repository unreachable, not
+public, or download error), no project is created and the request fails
+`422 {"error":{"code":"repository_import_failed",...}}`; the user can fix
+the URL and retry. `imported_commit_sha` is `null` only when the snapshot
+imported successfully but the exact commit SHA could not be resolved from
+GitHub yet; in that state re-import falls back to the default branch and
+investigation confidence is capped at `medium` until the SHA is known.
 
 `GET /projects/{id}` → project plus
 `{"health":{"state":"up|down|unknown","uptime_24h":99.2,"uptime_7d":98.7,
@@ -85,15 +96,23 @@ deduplicated on `X-GitHub-Delivery`; event stored before processing; responds
 ```json
 {"incidents":[{"id":"uuid","monitor_id":"uuid","opened_at":"...",
  "closed_at":null,"suspected_deployment_id":"uuid|null",
- "opening_check":{"status_code":500,"error_type":"http","latency_ms":120}}]}
+ "opening_check":{"checked_at":"...","status_code":500,"error_type":"http","latency_ms":120},
+ "closing_check":null}]}
 ```
+`opening_check.checked_at` is the failing check that opened the incident;
+`closing_check` has the same shape (with its own `checked_at`) once the
+incident closes, and is `null` while it is open. The deployment chart uses
+these timestamps for incident markers.
+
 `suspected_deployment_id` is suspicion, not blame: an incident that follows
 a deployment is labelled "suspected" in the UI, because a third party can
 also fall. The product must not accuse without evidence.
 
 `POST /incidents/{id}/investigate` → runs correlation; `201` investigation:
 ```json
-{"id":"uuid","incident_id":"uuid","confidence":"low|medium|high",
+{"id":"uuid","incident_id":"uuid","suspected_deployment_id":"uuid|null",
+ "compare_range":{"base_sha":"def456...|null","head_sha":"abc123...|null"},
+ "confidence":"low|medium|high",
  "changed_files":["backend/app/api/routes.py"],
  "affected_modules":[{"path":"backend/app/main.py","reason":"imports changed file"}],
  "check_first":["backend/app/api/routes.py"],
@@ -101,6 +120,12 @@ also fall. The product must not accuse without evidence.
  "citations":[{"path":"backend/app/api/routes.py","start_line":40,"end_line":58}],
  "llm_available":true,"created_at":"..."}
 ```
+`suspected_deployment_id` repeats the incident's suspected deployment (or
+`null` when none is suspected), and `compare_range` names the exact commits
+the changed-file list was computed from (`base_sha` is the previous
+deployment, `head_sha` the suspected one; either may be `null` when unknown,
+in which case `changed_files` is empty and confidence is `low`).
+
 With the LLM unavailable the same shape returns with `"llm_available":false`,
 `explanation:null`, and deterministic evidence intact.
 `GET /incidents/{id}/investigation` → latest investigation or `404`.
