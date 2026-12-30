@@ -9,6 +9,13 @@ import os
 from dataclasses import dataclass
 
 
+def _bool_env(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _nonnegative_float_env(name: str, default: float) -> float:
     raw = os.environ.get(name)
     if raw is None or raw == "":
@@ -46,6 +53,10 @@ def _positive_float_env(name: str, default: float) -> float:
 class Settings:
     database_url: str = "sqlite:///./deploywatch.db"
     access_key: str | None = None
+    # Public demo mode: when true, write endpoints skip the access-key
+    # check entirely (the dashboard shows no key panel). Default false
+    # keeps the key guard; flipping this env var back restores it.
+    public_access: bool = False
     cron_secret: str | None = None
     checker_interval_seconds: int = 300
     # Deliberately much longer than the cold-start threshold below: a
@@ -89,6 +100,7 @@ class Settings:
             access_key=os.environ.get("DEPLOYWATCH_ACCESS_KEY")
             or os.environ.get("ACCESS_KEY")
             or None,
+            public_access=_bool_env("DEPLOYWATCH_PUBLIC_ACCESS"),
             cron_secret=os.environ.get("DEPLOYWATCH_CRON_SECRET") or None,
             check_timeout_seconds=_positive_float_env(
                 "DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", cls.check_timeout_seconds

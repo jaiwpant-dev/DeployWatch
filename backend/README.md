@@ -65,8 +65,12 @@ Names only; real values live in the hosting environment (see
 [../.env.example](../.env.example)):
 
 - `DATABASE_URL` — Supabase Postgres in production; SQLite locally.
-- `DEPLOYWATCH_ACCESS_KEY` — when set, write endpoints require the
-  `X-Access-Key` header. Unset means open writes (local dev only).
+- `DEPLOYWATCH_PUBLIC_ACCESS` — `true` opens write endpoints to
+  everyone (public demo mode, no key panel in the dashboard).
+  Default `false` keeps the access-key guard; flip it back to
+  restore protection.
+- `DEPLOYWATCH_ACCESS_KEY` — when set and public mode is off, write
+  endpoints require the `X-Access-Key` header.
 - `DEPLOYWATCH_CRON_SECRET` — required by `POST /internal/run-due-checks`
   (`X-Cron-Secret` header); the endpoint is disabled until it is set. The
   same value goes into GitHub Actions secrets for the checker cron.

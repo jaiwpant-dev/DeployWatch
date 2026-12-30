@@ -31,9 +31,9 @@ npm run dev
 ```
 
 The API base URL comes from `VITE_API_BASE_URL` (see `.env.example`);
-the local default is `http://localhost:8000`. If the API requires a write
-access key, enter it in the dashboard's "Write access key" panel — it is
-stored in this browser's local storage and sent only on writes.
+the local default is `http://localhost:8000`. There is no access-key
+panel: the deployed demo runs in public access mode
+(`DEPLOYWATCH_PUBLIC_ACCESS=true` on the backend).
 
 ## Build
 

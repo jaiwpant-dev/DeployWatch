@@ -78,3 +78,18 @@ def test_write_requires_access_key_when_configured(client, monkeypatch) -> None:
         assert ok.status_code == 201
     finally:
         object.__setattr__(security.settings, "access_key", None)
+
+
+def test_public_access_bypasses_access_key(client) -> None:
+    object.__setattr__(security.settings, "access_key", "s3cret")
+    object.__setattr__(security.settings, "public_access", True)
+    try:
+        payload = {
+            "name": "Public Demo",
+            "github_url": "https://github.com/owner/repo",
+            "production_url": "https://example.onrender.com",
+        }
+        assert client.post("/projects", json=payload).status_code == 201
+    finally:
+        object.__setattr__(security.settings, "access_key", None)
+        object.__setattr__(security.settings, "public_access", False)

@@ -7,6 +7,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["DEPLOYWATCH_CRON_SECRET"] = "test-cron-secret"
 os.environ.pop("DEPLOYWATCH_ACCESS_KEY", None)
 os.environ.pop("ACCESS_KEY", None)
+os.environ.pop("DEPLOYWATCH_PUBLIC_ACCESS", None)
 
 import pytest
 from fastapi.testclient import TestClient
