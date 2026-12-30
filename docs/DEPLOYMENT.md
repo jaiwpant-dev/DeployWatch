@@ -44,6 +44,7 @@ fallback (canonical wins) so older setups keep working.
 | `LLM_API_KEY` | Render | No | Yes | LLM provider key for investigation explanations (Phase 3). Product stays useful with it unset. |
 | `DEPLOYWATCH_CHECK_TIMEOUT_SECONDS` | Render | No | No | Per-check timeout, default 75. Must stay well above the 10s cold-start threshold. |
 | `DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS` / `DEPLOYWATCH_SMOKE_RETRY_DELAY_SECONDS` / `DEPLOYWATCH_SMOKE_MAX_ATTEMPTS` | Render | No | No | Smoke-check timing after a deployment (defaults 60 / 30 / 3). |
+| `DEPLOYWATCH_SMOKE_SWEEP_AFTER_SECONDS` / `DEPLOYWATCH_SMOKE_SWEEP_BATCH_SIZE` / `DEPLOYWATCH_SMOKE_CLAIM_STALE_SECONDS` | Render | No | No | Durable smoke sweep tuning (defaults 60 / 5 / 600): pending age before the internal checker run rescues a deployment, batch bound per run, and when a claimed attempt is presumed abandoned. |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | — | No | Yes | Reserved for future Supabase API use; the MVP talks to Postgres directly via `DATABASE_URL`. Do not set unless a feature needs them. |
 | `PORT` | Injected by Render | — | No | The start command binds `0.0.0.0:$PORT`. Do not set manually. |
 
@@ -57,11 +58,29 @@ Do these in order; each step is verifiable before the next.
 2. Project Settings → Database → copy the **connection string** (URI).
    Use the pooled connection string if offered; keep the password in
    Supabase's dashboard and paste it only into Render in step 2.
-3. No schema step: the MVP creates tables with SQLAlchemy `create_all`
-   on first boot. A migrations framework replaces this before the
-   production schema evolves — note that `create_all` does not alter
-   existing tables, so schema changes after go-live need a migration
-   or a manual `ALTER TABLE` in the Supabase SQL editor.
+3. Schema via Alembic (the app also runs `create_all` on boot, which
+   only ever adds missing tables locally — production schema changes
+   go through migrations, never manual `ALTER TABLE`):
+   - **Fresh database:** run `alembic upgrade head` from `backend/`
+     with `DATABASE_URL` set in the environment (the value lives in
+     the shell/hosting env only, never in the repo). Revisions:
+     `0001_initial` (projects, monitors, checks, deployments incl.
+     the `uq_deployment_project_sha` unique constraint, incidents,
+     webhook_events), then `0002_smoke_attempts` (durable smoke
+     claim table).
+   - **Database that already exists from the `create_all` era:**
+     first verify the `uq_deployment_project_sha` constraint exists
+     on `deployments` (Supabase SQL editor:
+     `SELECT conname FROM pg_constraint WHERE conname =
+     'uq_deployment_project_sha';` — if it is missing, the database
+     predates deployment dedup and needs that constraint added
+     deliberately, after deduplicating rows, before stamping).
+     Then `alembic stamp 0001_initial` and `alembic upgrade head`,
+     which adds only `smoke_attempts` and leaves data untouched.
+   - Every later schema change ships as a new Alembic revision in
+     the same PR as the model change; deploy order is migrate first,
+     then deploy code that needs the new schema. Take a Supabase
+     backup before migrating production.
 
 ### 2. Backend on Render
 
@@ -176,10 +195,16 @@ should be recorded):
 - Monitored free-tier sites behave the same; the 75s check timeout
   lets them wake and pass, flagged as cold starts and excluded from
   the median/p95 latency band (shown as marks instead).
-- Smoke checks run as an in-process background task in the MVP: if
-  the service restarts or sleeps during the initial delay, that smoke
-  run is lost and the deployment honestly stays `pending`. A durable
-  worker/sweep is a later slice.
+- Smoke checks start as an in-process background task, but the run
+  is durable: every attempt is claimed in the `smoke_attempts` table
+  before checking, and each internal checker run first sweeps
+  deployments still `pending` past the sweep age (default 60s,
+  bounded batch of 5, oldest first). A restart or sleep during the
+  delay therefore delays the verdict to the next cron run instead of
+  losing it; a claim older than 600s is presumed abandoned and
+  reclaimed, and claims stop background/sweep double-runs. A
+  deployment whose project has no monitors stays honestly `pending`
+  until a monitor exists.
 - The 5-minute cron keeps the backend mostly awake during the day;
   overnight gaps in the latency band are preserved as gaps, never
   interpolated.
@@ -191,9 +216,11 @@ should be recorded):
   a PR (branch protection applies; no direct pushes).
 - **Dashboard:** Vercel → Deployments → promote the previous
   deployment.
-- **Database:** schema is additive in the MVP (`create_all`); rolling
-  back code does not drop tables or data. Take a Supabase backup
-  (Database → Backups) before any manual schema change.
+- **Database:** rolling back code does not drop tables or data;
+  schema rollback is `alembic downgrade <revision>` and is a
+  deliberate, backed-up operation (Database → Backups first), never
+  part of an automatic rollback. Additive migrations are preferred
+  so old code keeps working against the new schema.
 - **Cron:** comment the two schedule lines back out (same PR flow) or
   disable the workflow in the Actions tab for an immediate stop.
 - **Webhook:** disable it in the monitored repo's webhook settings;
@@ -203,8 +230,11 @@ should be recorded):
 
 - Single workspace, write access key only; no user auth (Phase 4).
 - Public repositories only.
-- `create_all` instead of migrations (see step 1).
-- Smoke checks are not durable across restarts (see cold starts).
+- Migrations are run manually (`alembic upgrade head`), not yet
+  wired into the Render start command — migrate before deploying
+  code that needs new schema (see step 1).
+- Smoke verdicts after a restart wait for the next checker cron run
+  (the sweep), so `pending` can last a few minutes on the free tier.
 - Engine import/investigation features arrive with the engine wiring
   and Phase 3; until then project creation carries the documented
   placeholder import state.
