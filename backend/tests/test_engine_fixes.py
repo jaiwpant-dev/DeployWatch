@@ -108,7 +108,7 @@ class EngineFixTests(unittest.TestCase):
         engine_routes._backfill_project_sha = (
             lambda repo_id, sha: backfilled.append((repo_id, sha))
         )
-        engine_routes._heal_attempted.discard(result.repository_id)
+        engine_routes._heal_attempted.pop(result.repository_id, None)
         engine_routes._backfilled.discard(result.repository_id)
         try:
             response = get_repository_map(result.repository_id)
@@ -124,6 +124,48 @@ class EngineFixTests(unittest.TestCase):
         self.assertEqual(self.downloads, downloads)
         metadata = read_metadata(Path(self.tmp.name), result.repository_id)
         self.assertEqual(metadata["imported_commit_sha"], SHA2)
+
+    def test_null_sha_heal_keeps_snapshot_when_resolver_fails(self):
+        # GitHub API rate limit: resolver returns None. The held
+        # snapshot must be served as-is, not replaced by an equally
+        # unlabelled HEAD download.
+        self.sha = None
+        result = self.imp.import_repository("o", "repo")
+        downloads = self.downloads
+        healed = self.imp.ensure_snapshot(
+            "o", "repo", None, repository_id=result.repository_id
+        )
+        self.assertIsNone(healed.imported_commit_sha)
+        self.assertEqual(self.downloads, downloads)
+
+    def test_heal_retries_after_cooldown(self):
+        # A failed heal (rate limit) must not block healing for the
+        # whole process lifetime.
+        self.sha = None
+        result = self.imp.import_repository("o", "repo")
+        orig_importer = engine_routes.GitHubEngineImporter
+        orig_backfill = engine_routes._backfill_project_sha
+        engine_routes.GitHubEngineImporter = lambda settings=None: self.imp
+        engine_routes._backfill_project_sha = lambda repo_id, sha: None
+        engine_routes._heal_attempted.pop(result.repository_id, None)
+        try:
+            first = get_repository_map(result.repository_id)
+            self.assertIsNone(first.imported_commit_sha)
+            # Within cooldown: no retry even though SHA now resolves.
+            self.sha = SHA2
+            self.zip = ZIP2
+            second = get_repository_map(result.repository_id)
+            self.assertIsNone(second.imported_commit_sha)
+            # Cooldown expired: heal retries and succeeds.
+            engine_routes._heal_attempted[result.repository_id] -= (
+                engine_routes.HEAL_RETRY_COOLDOWN_SECONDS + 1
+            )
+            third = get_repository_map(result.repository_id)
+            self.assertEqual(third.imported_commit_sha, SHA2)
+        finally:
+            engine_routes.GitHubEngineImporter = orig_importer
+            engine_routes._backfill_project_sha = orig_backfill
+            engine_routes._heal_attempted.pop(result.repository_id, None)
 
     def test_refresh_replaces_stale_and_noops_when_current(self):
         result = self.imp.import_repository("o", "repo")
