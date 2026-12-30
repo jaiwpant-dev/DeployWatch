@@ -67,7 +67,9 @@ Do these in order; each step is verifiable before the next.
      `0001_initial` (projects, monitors, checks, deployments incl.
      the `uq_deployment_project_sha` unique constraint, incidents,
      webhook_events), then `0002_smoke_attempts` (durable smoke
-     claim table).
+     claim table), then `0003_check_is_smoke` (explicit
+     `checks.is_smoke` marker; `deployment_id` is stamped on ordinary
+     checks too and cannot identify smoke checks).
    - **Database that already exists from the `create_all` era:**
      first verify the `uq_deployment_project_sha` constraint exists
      on `deployments` (Supabase SQL editor:
@@ -76,7 +78,11 @@ Do these in order; each step is verifiable before the next.
      predates deployment dedup and needs that constraint added
      deliberately, after deduplicating rows, before stamping).
      Then `alembic stamp 0001_initial` and `alembic upgrade head`,
-     which adds only `smoke_attempts` and leaves data untouched.
+     which adds only `smoke_attempts` and the `checks.is_smoke`
+     column and leaves data untouched. Migrate **before** deploying
+     code that selects `is_smoke`: `create_all` does not add columns
+     to existing tables, so unmigrated databases would error on
+     check reads/writes.
    - Every later schema change ships as a new Alembic revision in
      the same PR as the model change; deploy order is migrate first,
      then deploy code that needs the new schema. Take a Supabase

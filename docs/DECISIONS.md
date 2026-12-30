@@ -131,3 +131,33 @@ One dated line per decision. Newest first.
   means no investigation has run yet and offers the run action.
   Changed files feed `highlightedPaths` state in the dashboard, the
   seam FlowMap consumes at engine merge.
+
+- 2026-12-30 — README/demo polish + go-live final check (hh side):
+  root README rewritten to current honest status (working now vs
+  investigation service being connected vs not in MVP), local
+  quickstart, structure, contributing rules. Demo seed
+  (`backend/scripts/seed_demo.py`) creates one clearly-labelled
+  sample project/monitors/deployments/incident in local SQLite only
+  and refuses non-SQLite `DATABASE_URL` so demo data can never land
+  in production; idempotent without `--reset`.
+  `docs/GO-LIVE-CHECKLIST.md` orders go-live steps with an owner
+  (hh/Neeraj/either) per step, secrets locations, and the still-open
+  checker-cron decision as an explicit developer item — the
+  checklist does not settle it.
+
+- 2026-12-30 — Explicit smoke marker (PR #5 review fix): timeline
+  latency band filtered smoke checks via `deployment_id IS NULL`, but
+  the regular checker stamps the latest deployment on ordinary checks,
+  so the band emptied after the first deployment. Checks now carry
+  `is_smoke` (Alembic `0003_check_is_smoke`, migrate before deploying
+  the code); the band and smoke `prev_latency_ms` filter on it.
+  `deployment_id` stamping is kept for deployment linkage. Historical
+  smoke rows default to `is_smoke=false`.
+
+- 2026-12-30 — Health summary excludes smoke checks: `project_health`
+  uptime (24h/7d), latency median/p95, and derived state now count
+  regular checker checks only (`is_smoke=false`), same rule as the
+  timeline band. Smoke checks are deployment evidence; a failed smoke
+  run no longer drags uptime down and a project with only smoke checks
+  reads `unknown` with null uptime/latency. Response shape unchanged,
+  so the frozen contract needs no amendment.
