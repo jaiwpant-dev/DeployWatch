@@ -1,0 +1,117 @@
+"""DeployWatch data model.
+
+IDs are UUID strings and timestamps are timezone-aware UTC, portable
+between SQLite (local) and Postgres (Supabase). Checks are append-only
+evidence; incidents keep JSON snapshots of their opening/closing checks
+so the evidence survives even if check retention changes later.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.db import Base
+
+
+def _uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(200))
+    github_owner: Mapped[str] = mapped_column(String(100))
+    github_repo: Mapped[str] = mapped_column(String(100))
+    # Placeholder until the engine import creates the repository record;
+    # the engine hook fills imported_commit_sha (and may replace this id).
+    repository_id: Mapped[str] = mapped_column(String(36), default=_uuid)
+    production_url: Mapped[str] = mapped_column(String(500))
+    imported_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    monitors: Mapped[list[Monitor]] = relationship(back_populates="project")
+    deployments: Mapped[list[Deployment]] = relationship(back_populates="project")
+
+
+class Monitor(Base):
+    __tablename__ = "monitors"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    url: Mapped[str] = mapped_column(String(1000))
+    expected_status: Mapped[int] = mapped_column(Integer, default=200)
+    keyword: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    current_state: Mapped[str] = mapped_column(String(20), default="unknown")
+    last_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    consecutive_successes: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    project: Mapped[Project] = relationship(back_populates="monitors")
+    checks: Mapped[list[Check]] = relationship(back_populates="monitor")
+
+
+class Check(Base):
+    __tablename__ = "checks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    monitor_id: Mapped[str] = mapped_column(ForeignKey("monitors.id"), index=True)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, index=True
+    )
+    ok: Mapped[bool] = mapped_column(Boolean)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cold_start: Mapped[bool] = mapped_column(Boolean, default=False)
+    error_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    deployment_id: Mapped[str | None] = mapped_column(
+        ForeignKey("deployments.id"), nullable=True
+    )
+
+    monitor: Mapped[Monitor] = relationship(back_populates="checks")
+
+
+class Deployment(Base):
+    __tablename__ = "deployments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    commit_sha: Mapped[str] = mapped_column(String(64))
+    previous_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    branch: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    smoke_status: Mapped[str] = mapped_column(String(20), default="pending")
+
+    project: Mapped[Project] = relationship(back_populates="deployments")
+
+
+class Incident(Base):
+    __tablename__ = "incidents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    monitor_id: Mapped[str] = mapped_column(ForeignKey("monitors.id"), index=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Suspicion, not blame: latest deployment inside the documented window.
+    suspected_deployment_id: Mapped[str | None] = mapped_column(
+        ForeignKey("deployments.id"), nullable=True
+    )
+    opening_check: Mapped[dict] = mapped_column(JSON)
+    closing_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
