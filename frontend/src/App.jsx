@@ -4,20 +4,17 @@ import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
 
-// CodeSense x DeployWatch shell. Layout follows the approved dashboard
-// reference: slim sidebar, top search bar, welcome + KPI row and
-// performance chart on the left, Code Maps panel on the right, and
-// Recent Deployments / AI Investigation / Project Health along the
-// bottom. Real API data drives projects, monitors, deployments,
-// incidents and investigation. No sample/mock data is rendered:
-// panels without real data show honest empty states.
+// DeployWatch shell — approved design (both developers): pure black,
+// flat, calm professional developer-tool look, thin grey borders,
+// white text, green only for healthy status. No glow/gradient/glass.
+// Real API data only; health is honest unknown until checks run.
 
 const NAV = [
   ["overview", "Overview", "⌂"],
   ["projects", "Projects", "▦"],
   ["code-maps", "Code Maps", "⑂"],
   ["deployments", "Deployments", "➤"],
-  ["issues", "Issues & Investigation", "◎"],
+  ["issues", "Issues", "◎"],
   ["repository", "Repository", "⑃"],
   ["settings", "Settings", "⚙"],
 ];
@@ -80,7 +77,6 @@ export default function App() {
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
   const [query, setQuery] = useState("");
-  const [theme, setTheme] = useState("dark");
 
   const loadProjects = useCallback(async () => {
     const body = await api.listProjects();
@@ -260,11 +256,11 @@ export default function App() {
   );
 
   return (
-    <div className={`shell theme-${theme}`}>
+    <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">C</span>
-          <div><strong>CodeSense</strong><span>× DeployWatch</span></div>
+          <span className="brand-mark" aria-hidden="true">D</span>
+          <div><strong>DeployWatch</strong><span>Powered by CodeSense engine</span></div>
         </div>
         <nav aria-label="Primary">
           {NAV.map(([id, label, icon]) => (
@@ -272,9 +268,21 @@ export default function App() {
               onClick={() => setView(id)}><span aria-hidden="true">{icon}</span>{label}</button>
           ))}
         </nav>
+        <div className="workspace">
+          <span className="workspace-label">Workspace</span>
+          {(projects || []).length === 0
+            ? <span className="muted small">{loading ? "Loading…" : "No projects yet"}</span>
+            : (projects || []).map((p) => (
+              <button key={p.id} type="button" className={p.id === selectedId ? "workspace-item active" : "workspace-item"}
+                onClick={() => setSelectedId(p.id)}>
+                <i className={`dot ${p.health?.state === "up" ? "dot-green" : p.health?.state === "down" ? "dot-red" : "dot-grey"}`} />
+                {p.name}
+              </button>
+            ))}
+        </div>
         <div className="sidebar-foot">
-          <strong>Ship. Monitor.<br />Understand.</strong>
-          <span>Powered by CodeSense AI</span>
+          <span className={openIncidents.length > 0 ? "dot dot-red" : notCheckedYet ? "dot dot-grey" : "dot dot-green"} />
+          <span>{statusLabel}</span>
         </div>
       </aside>
 
@@ -298,10 +306,12 @@ export default function App() {
             )}
           </div>
           <div className="top-actions">
-            <button type="button" className="icon-btn" aria-label="Notifications"
-              onClick={() => setView("issues")}>🔔{openIncidents.length > 0 && <i className="notif-dot" />}</button>
-            <button type="button" className="icon-btn" aria-label="Toggle theme"
-              onClick={() => setTheme(theme === "dark" ? "dim" : "dark")}>☀</button>
+            <span className={openIncidents.length > 0 ? "status-pill bad" : notCheckedYet ? "status-pill" : "status-pill ok"}>
+              <i className={`dot ${openIncidents.length > 0 ? "dot-red" : notCheckedYet ? "dot-grey" : "dot-green"}`} />{statusLabel}
+            </span>
+            <button type="button" className="ghost" onClick={() => setView("issues")}>
+              Issues{openIncidents.length > 0 ? ` (${openIncidents.length})` : ""}
+            </button>
           </div>
         </header>
 
@@ -322,7 +332,9 @@ export default function App() {
                 <div className="overview-left">
                   <div className="welcome-row">
                     <div>
-                      <h1>DeployWatch overview</h1>
+                      <h1>{openIncidents.length > 0 ? `${detail?.name || "DeployWatch"} has an open incident`
+                        : notCheckedYet ? `${detail?.name || "DeployWatch"} — health unknown`
+                        : `${detail?.name || "DeployWatch"} is healthy`}</h1>
                       <p className="muted">{openIncidents.length > 0
                         ? `${openIncidents.length} open incident${openIncidents.length === 1 ? "" : "s"} need attention.`
                         : notCheckedYet
@@ -330,19 +342,15 @@ export default function App() {
                           : "Everything looks healthy. Here's your project at a glance."}</p>
                     </div>
                     <span className={openIncidents.length > 0 ? "status-pill bad" : notCheckedYet ? "status-pill" : "status-pill ok"}>
-                      ∿ {statusLabel}
+                      {statusLabel}
                     </span>
                   </div>
                   <section className="kpi-row" aria-label="Key metrics">
-                    <div className="card kpi"><span className="kpi-icon blue">&lt;/&gt;</span>
-                      <span>Monitors{detail ? ` · ${detail.name}` : ""}</span><strong>{loading || !detail ? "—" : monitors.length}</strong></div>
-                    <div className="card kpi"><span className="kpi-icon blue">➤</span>
-                      <span>Latest Deployment</span>
+                    <div className="card kpi"><span>Services monitored{detail ? ` · ${detail.name}` : ""}</span><strong>{loading || !detail ? "—" : monitors.length}</strong></div>
+                    <div className="card kpi"><span>Latest deployment</span>
                       <strong>{shortSha(detail?.latest_deployment?.commit_sha)} {detail?.latest_deployment && <small className={detail.latest_deployment.smoke_status === "failed" ? "down" : "up"}>●</small>}</strong></div>
-                    <div className="card kpi"><span className="kpi-icon blue">∿</span>
-                      <span>API Health</span><strong>{fmtPct(health?.uptime_24h)}{notCheckedYet && <small className="muted"> not checked yet</small>}</strong></div>
-                    <div className="card kpi"><span className="kpi-icon amber">⚠</span>
-                      <span>Open Incidents</span><strong>{loading || !detail ? "—" : (health?.open_incidents ?? openIncidents.length)} <small className="muted">{openIncidents.length > 0 ? "Investigate" : notCheckedYet ? "Unknown" : "All clear"}</small></strong></div>
+                    <div className="card kpi"><span>Uptime (24h)</span><strong>{fmtPct(health?.uptime_24h)}{notCheckedYet && <small className="muted"> not checked yet</small>}</strong></div>
+                    <div className="card kpi"><span>Open incidents</span><strong>{loading || !detail ? "—" : (health?.open_incidents ?? openIncidents.length)} <small className="muted">{openIncidents.length > 0 ? "Investigate" : notCheckedYet ? "Unknown" : "All clear"}</small></strong></div>
                   </section>
                   <section className="card perf-card">
                     <div className="card-head"><h3>Performance</h3></div>
@@ -360,6 +368,20 @@ export default function App() {
                 </section>
               </div>
 
+              {detail && <DeploymentChart projectId={detail.id} onSelectDeployment={setSelectedDeployment} />}
+              {detail && (
+                <section className="card">
+                  <div className="card-head"><h3>Monitors</h3>
+                    <span className="muted small">{monitors.length} configured · uptime/latency from real checks</span></div>
+                  {monitors.length === 0
+                    ? <p className="muted">No monitors yet. Add one on the Projects page.</p>
+                    : <ul className="rows">{monitors.map((m) => (
+                      <li key={m.id}><span><i className={`dot ${m.current_state === "up" ? "dot-green" : m.current_state === "down" ? "dot-red" : "dot-grey"}`} />
+                        <strong>{m.name}</strong> <span className="muted small">{m.url}</span></span>
+                        <span className="muted small">last checked {fmtTime(m.last_checked_at)} · median {fmtMs(health?.latency_median_ms)} · uptime {fmtPct(health?.uptime_24h)}</span></li>
+                    ))}</ul>}
+                </section>
+              )}
               <div className="bottom-grid">
                 <section className="card">
                   <div className="card-head"><h3><span className="head-icon">➤</span> Recent Deployments</h3>
@@ -535,7 +557,6 @@ export default function App() {
                   <li><span>API base</span><code>{api.base}</code></li>
                   <li><span>Access mode</span><strong>Public read-only demo — writes need the access key</strong></li>
                   <li><span>Environment</span><strong>Production</strong></li>
-                  <li><span>Theme</span><button type="button" className="ghost" onClick={() => setTheme(theme === "dark" ? "dim" : "dark")}>{theme}</button></li>
                 </ul>
                 <form className="inline-form" onSubmit={(e) => { e.preventDefault(); setAccessKey(new FormData(e.target).get("access_key")?.trim() || ""); setNotice("Access key saved in this browser. Writes will use it."); }}>
                   <label>Write access key
