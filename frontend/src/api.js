@@ -19,10 +19,17 @@ async function request(path, options = {}) {
   const accessKey = getAccessKey();
   if (accessKey) headers["X-Access-Key"] = accessKey;
   let response;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
   try {
-    response = await fetch(`${BASE}${path}`, { ...options, headers });
-  } catch {
+    response = await fetch(`${BASE}${path}`, { ...options, headers, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error("The DeployWatch API took too long to answer (free-tier cold start can take a minute). Please retry.");
+    }
     throw new Error(`Cannot reach the DeployWatch API at ${BASE}. Is the backend running?`);
+  } finally {
+    clearTimeout(timer);
   }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {

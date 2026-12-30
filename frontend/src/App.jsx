@@ -75,6 +75,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [selectedIncidentId, setSelectedIncidentId] = useState(null);
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
@@ -116,12 +117,15 @@ export default function App() {
   }, []);
 
   async function act(action, success) {
+    if (busy) return;
+    setBusy(true);
     setError(""); setNotice("");
     try {
       await action(); await loadProjects();
       if (selectedId) await loadDetail(selectedId);
       setNotice(success);
     } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
   }
 
   const health = detail?.health;
@@ -157,7 +161,7 @@ export default function App() {
       <label>Name<input name="name" required placeholder="DeployWatch" /></label>
       <label>GitHub repository URL<input name="github_url" required placeholder="https://github.com/owner/repo" /></label>
       <label>Production URL<input name="production_url" required placeholder="https://example.vercel.app" /></label>
-      <button type="submit" className="primary">Create project</button>
+      <button type="submit" className="primary" disabled={busy}>{busy ? "Working…" : "Create project"}</button>
       <p className="muted small">Repository import is synchronous and can take tens of seconds.</p>
     </form>
   );
@@ -191,7 +195,7 @@ export default function App() {
         <label>URL<input name="url" required type="url" placeholder="https://example.vercel.app/health" /></label>
         <label>Expected status<input name="expected_status" type="number" defaultValue={200} min={100} max={599} /></label>
         <label>Keyword (optional)<input name="keyword" placeholder="ok" /></label>
-        <button type="submit" className="primary">Add monitor</button>
+        <button type="submit" className="primary" disabled={busy}>{busy ? "Working…" : "Add monitor"}</button>
       </form>
     </section>
   );
@@ -281,6 +285,9 @@ export default function App() {
             <input id="global-search" value={query} onChange={(e) => setQuery(e.target.value)}
               placeholder="Search projects, deployments, monitors…" aria-label="Global search" />
             <kbd>⌘K</kbd>
+            {query.trim() && searchHits.length === 0 && (
+              <ul className="search-hits"><li><span className="muted small">No results for “{query.trim()}”</span></li></ul>
+            )}
             {searchHits.length > 0 && (
               <ul className="search-hits">
                 {searchHits.map(([kind, label, target], i) => (
@@ -485,7 +492,7 @@ export default function App() {
                   <label>Commit SHA<input name="commit_sha" required pattern="[0-9a-fA-F]{7,40}" title="7-40 hex characters" placeholder="Commit SHA" /></label>
                   <input name="branch" placeholder="Branch (optional)" />
                   <input name="note" placeholder="Note (optional)" />
-                  <button type="submit" className="primary">Record deployment</button>
+                  <button type="submit" className="primary" disabled={busy}>{busy ? "Working…" : "Record deployment"}</button>
                 </form>
               </section>
               {monitorSection}
