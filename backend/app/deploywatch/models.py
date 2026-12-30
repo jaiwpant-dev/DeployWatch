@@ -93,9 +93,19 @@ class Deployment(Base):
     previous_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     branch: Mapped[str | None] = mapped_column(String(200), nullable=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    message: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     source: Mapped[str] = mapped_column(String(20), default="manual")
     deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     smoke_status: Mapped[str] = mapped_column(String(20), default="pending")
+    smoke_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    smoke_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Last smoke attempt per monitor:
+    # [{monitor_id, ok, status_code, latency_ms, prev_latency_ms, cold_start,
+    #   error_type, checked_at}]
+    smoke_checks: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     project: Mapped[Project] = relationship(back_populates="deployments")
 
@@ -115,3 +125,23 @@ class Incident(Base):
     )
     opening_check: Mapped[dict] = mapped_column(JSON)
     closing_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class WebhookEvent(Base):
+    """A received GitHub webhook delivery, stored before processing.
+
+    delivery_id is unique: GitHub does not auto-retry, but a manual
+    redelivery must not create a second deployment.
+    """
+
+    __tablename__ = "webhook_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    delivery_id: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    event: Mapped[str] = mapped_column(String(100))
+    payload: Mapped[dict] = mapped_column(JSON)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    result: Mapped[str | None] = mapped_column(String(200), nullable=True)

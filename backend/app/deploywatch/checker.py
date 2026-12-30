@@ -80,8 +80,16 @@ def run_monitor_check(
     monitor: Monitor,
     client: httpx.Client | None = None,
     now: datetime | None = None,
+    deployment_id: str | None = None,
+    drive_incidents: bool = True,
 ) -> tuple[Check, bool, bool]:
-    """Run one check; return (check, incident_opened, incident_closed)."""
+    """Run one check; return (check, incident_opened, incident_closed).
+
+    Smoke checks pass drive_incidents=False: they are recorded as evidence
+    against their deployment, but retry attempts against a deployment that
+    may not be live yet must not open/close incidents or move the
+    consecutive counters. The regular checker governs incidents.
+    """
     checked_at = now or datetime.now(UTC)
     own_client = client is None
     client = client or httpx.Client(timeout=settings.check_timeout_seconds, trust_env=False)
@@ -114,18 +122,20 @@ def run_monitor_check(
         latency_ms=latency_ms,
         cold_start=cold_start,
         error_type=error_type,
-        deployment_id=latest_deployment.id if latest_deployment else None,
+        deployment_id=deployment_id
+        or (latest_deployment.id if latest_deployment else None),
     )
     db.add(check)
 
     monitor.last_checked_at = checked_at
     monitor.current_state = "up" if ok else "down"
-    if ok:
-        monitor.consecutive_successes += 1
-        monitor.consecutive_failures = 0
-    else:
-        monitor.consecutive_failures += 1
-        monitor.consecutive_successes = 0
+    if drive_incidents:
+        if ok:
+            monitor.consecutive_successes += 1
+            monitor.consecutive_failures = 0
+        else:
+            monitor.consecutive_failures += 1
+            monitor.consecutive_successes = 0
 
     opened = closed = False
     open_incident = db.scalar(
@@ -134,7 +144,12 @@ def run_monitor_check(
         .order_by(Incident.opened_at.desc())
         .limit(1)
     )
-    if not ok and open_incident is None and monitor.consecutive_failures >= FAILURE_THRESHOLD:
+    if (
+        drive_incidents
+        and not ok
+        and open_incident is None
+        and monitor.consecutive_failures >= FAILURE_THRESHOLD
+    ):
         suspected_id = None
         if latest_deployment is not None:
             deployed_at = latest_deployment.deployed_at
@@ -153,7 +168,12 @@ def run_monitor_check(
             )
         )
         opened = True
-    elif ok and open_incident is not None and monitor.consecutive_successes >= SUCCESS_THRESHOLD:
+    elif (
+        drive_incidents
+        and ok
+        and open_incident is not None
+        and monitor.consecutive_successes >= SUCCESS_THRESHOLD
+    ):
         open_incident.closed_at = checked_at
         open_incident.closing_check = _snapshot(check)
         closed = True

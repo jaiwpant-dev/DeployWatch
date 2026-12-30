@@ -1,7 +1,8 @@
 # DeployWatch Backend
 
-FastAPI modular monolith. Phase 1 slice 1 implements the DeployWatch core:
-projects, monitors, the checker with its incident state machine, and the
+FastAPI modular monolith. Phase 1 implements the DeployWatch core:
+projects, monitors, the checker with its incident state machine,
+deployments with smoke checks, the GitHub webhook, and the
 internal checker trigger, following the frozen contract in
 [../docs/API-CONTRACT.md](../docs/API-CONTRACT.md).
 
@@ -46,6 +47,12 @@ Names only; real values live in the hosting environment (see
 - `DEPLOYWATCH_CRON_SECRET` — required by `POST /internal/run-due-checks`
   (`X-Cron-Secret` header); the endpoint is disabled until it is set. The
   same value goes into GitHub Actions secrets for the checker cron.
+- `GITHUB_WEBHOOK_SECRET` — HMAC secret for `POST /webhooks/github`;
+  required on a deployed instance.
+- `DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS` /
+  `DEPLOYWATCH_SMOKE_RETRY_DELAY_SECONDS` / `DEPLOYWATCH_SMOKE_MAX_ATTEMPTS`
+  — smoke timing rule (defaults 60 / 30 / 3).
+- `DEPLOYWATCH_CORS_ORIGINS` — comma-separated dashboard origins.
 - `DEPLOYWATCH_CHECK_TIMEOUT_SECONDS` — per-check HTTP timeout; default
   75. It must stay well above the 10s cold-start threshold so a sleeping
   free-tier site (30–60s wake) can still answer successfully and be
@@ -83,3 +90,36 @@ produce failing runs against a URL that does not exist.
 python -m pytest
 ruff check .
 ```
+
+## Deployments, webhook, smoke checks (slice 2)
+
+- `POST /projects/{id}/deployments` records a deployment manually
+  (`commit_sha`, optional `branch`, `note`, `message`, `deployed_at`,
+  `source` manual|webhook) and schedules smoke checks; the response is
+  `201` with `smoke_status: "pending"`. `previous_sha` is the prior
+  deployment's commit. `GET /projects/{id}/deployments` lists history
+  newest first with smoke status and per-monitor smoke results
+  (`prev_latency_ms` is the monitor's last latency before the smoke run).
+  `GET /projects` lists projects with health for the dashboard.
+- `POST /webhooks/github` verifies `X-Hub-Signature-256` (HMAC-SHA256 over
+  the raw body) when `GITHUB_WEBHOOK_SECRET` is set — unsigned or badly
+  signed deliveries get `401`. With no secret set (local development only)
+  unsigned deliveries are accepted; a deployed instance must set it.
+  Deliveries are stored in `webhook_events` before processing and
+  deduplicated on `X-GitHub-Delivery`; the response is
+  `202 {"received": true, ...}`. Push events create a deployment only for
+  the repository's default branch; `deployment_status` only on production
+  success. Other events are stored and acknowledged without a deployment.
+- Smoke timing rule: wait `DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS`
+  (default 60), run every monitor, retry failed attempts up to
+  `DEPLOYWATCH_SMOKE_MAX_ATTEMPTS` (default 3) spaced
+  `DEPLOYWATCH_SMOKE_RETRY_DELAY_SECONDS` (default 30) before declaring
+  `failed`. A slow cold-start pass counts as a pass. With no monitors the
+  deployment stays honestly `pending` — never a fake pass.
+- Smoke runs as an in-process background task for the MVP: if the process
+  restarts or sleeps during the delay, that smoke run is lost and the
+  deployment remains `pending` until a later durable worker/sweep. Smoke
+  checks are recorded against the deployment but do not open/close
+  incidents or move consecutive counters; the regular checker does.
+- CORS origins for the dashboard come from `DEPLOYWATCH_CORS_ORIGINS`
+  (comma-separated; default local Vite origins). Never `*`.
