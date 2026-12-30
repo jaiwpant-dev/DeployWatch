@@ -84,6 +84,15 @@ class Check(Base):
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cold_start: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Explicit smoke marker: deployment_id alone cannot identify smoke
+    # checks, because the regular checker also stamps the latest
+    # deployment on ordinary checks. Timeline/health latency evidence
+    # filters on this, never on deployment_id. Alembic 0003 adds the
+    # column to existing databases (create_all will not); migrate
+    # before deploying code that selects it.
+    is_smoke: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0"
+    )
     error_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     deployment_id: Mapped[str | None] = mapped_column(
         ForeignKey("deployments.id"), nullable=True

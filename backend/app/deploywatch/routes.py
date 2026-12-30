@@ -220,6 +220,7 @@ def list_checks(
                 "status_code": c.status_code,
                 "latency_ms": c.latency_ms,
                 "cold_start": c.cold_start,
+                "is_smoke": c.is_smoke,
                 "error_type": c.error_type,
                 "deployment_id": c.deployment_id,
             }
