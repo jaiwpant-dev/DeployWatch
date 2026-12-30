@@ -1,0 +1,30 @@
+/* Data-correction panel: same flat black/mint language as styles.css.
+   No glow, no gradients, accent only on the primary action. */
+.cleanup-panel{background:#000;border-bottom:1px solid #262626;color:#fff;
+  font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}
+.cleanup-panel summary{cursor:pointer;padding:9px 22px;color:#a3a3a3;font-size:.85rem}
+.cleanup-panel summary:hover{color:#fff}
+.cleanup-body{padding:4px 22px 18px;display:grid;gap:12px;max-width:900px}
+.cleanup-field{display:grid;gap:5px;color:#a3a3a3;font-size:.85rem;max-width:520px}
+.cleanup-field input,.cleanup-field select{font:inherit;background:#000;color:#fff;
+  border:1px solid #333;border-radius:6px;padding:.55rem .7rem}
+.cleanup-field input:focus,.cleanup-field select:focus{outline:1px solid #34d399;outline-offset:1px}
+.cleanup-form{display:grid;gap:11px;justify-items:start}
+.cleanup-primary{background:#34d399;color:#000;border:0;border-radius:6px;
+  padding:.55rem 1rem;font:inherit;font-weight:600;cursor:pointer}
+.cleanup-primary:hover{background:#6ee7b7}
+.cleanup-primary:disabled,.cleanup-danger:disabled{opacity:.5;cursor:default}
+.cleanup-heading{margin:6px 0 0;font-size:.95rem;font-weight:600}
+.cleanup-rows{list-style:none;margin:0;padding:0;display:grid}
+.cleanup-rows li{display:flex;justify-content:space-between;align-items:center;gap:14px;
+  border-bottom:1px solid #262626;padding:9px 0;flex-wrap:wrap}
+.cleanup-rows li:last-child{border-bottom:0}
+.cleanup-danger{background:#000;color:#f87171;border:1px solid #450a0a;border-radius:6px;
+  padding:.4rem .8rem;font:inherit;cursor:pointer}
+.cleanup-danger:hover{background:#1a0505}
+.cleanup-muted{color:#a3a3a3}
+.cleanup-warn{margin:0;color:#fbbf24}
+.cleanup-error{margin:0;color:#fca5a5}
+.cleanup-ok{margin:0;color:#86efac}
+.cleanup-link{background:none;border:0;color:#6ee7b7;font:inherit;cursor:pointer;
+  text-decoration:underline;text-underline-offset:3px;padding:0}
