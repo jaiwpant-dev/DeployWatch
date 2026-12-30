@@ -70,7 +70,11 @@ class EngineFixTests(unittest.TestCase):
 
     def test_search_limit_caps(self):
         result = self.imp.import_repository("o", "repo")
-        out = search_repository(result.repository_id, q="=", limit=1)
+        # Direct call: FastAPI Query defaults are not resolved, so
+        # context_lines must be passed explicitly.
+        out = search_repository(
+            result.repository_id, q="=", context_lines=0, limit=1
+        )
         self.assertEqual(len(out["matches"]), 1)
         self.assertTrue(out["truncated"])
 
