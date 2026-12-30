@@ -101,3 +101,19 @@ One dated line per decision. Newest first.
   `CORS_ORIGINS` is read as a fallback only. Checker cron schedule
   stays commented out until the developers settle enable-now vs
   contract amendment; the runbook documents the exact two-line change.
+
+- 2026-12-30 — Durable smoke sweep + migrations groundwork: smoke
+  attempts are claimed in a new `smoke_attempts` table (unique
+  deployment + attempt number) before checking, and the internal
+  checker run sweeps deployments still `pending` past 60s (bounded
+  batch of 5, oldest first, retry spacing respected, claims stale
+  after 600s reclaimed as abandoned without consuming the attempt
+  budget). A lost background task now delays the smoke verdict to
+  the next cron run instead of losing it; the frozen
+  `/internal/run-due-checks` response shape is unchanged. Schema
+  moves to Alembic for production (`0001_initial` captures the
+  `create_all`-era schema incl. `uq_deployment_project_sha`,
+  `0002_smoke_attempts` adds the claim table; existing databases
+  stamp `0001_initial` then upgrade). Local development still boots
+  with `create_all`. Migrations are run manually for now, not wired
+  into the Render start command.

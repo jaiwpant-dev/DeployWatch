@@ -121,6 +121,55 @@ class Deployment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     project: Mapped[Project] = relationship(back_populates="deployments")
+    smoke_attempt_rows: Mapped[list[SmokeAttempt]] = relationship(
+        back_populates="deployment"
+    )
+
+
+class SmokeAttempt(Base):
+    """One claimed smoke-check attempt against a deployment.
+
+    Durable claim/evidence row (new table, so ``create_all`` adds it to
+    existing databases without altering ``deployments``; Alembic
+    revision 0002 does the same in production). A row is inserted with
+    status "running" before any monitor is checked: the unique
+    (deployment_id, attempt_number) constraint is the claim, so a
+    background task and a sweep — or two sweeps — can never run the
+    same attempt twice. "abandoned" marks a claim whose process died
+    mid-attempt and which a later sweep reclaimed after the stale
+    timeout; abandoned attempts do not consume the attempt budget.
+    """
+
+    __tablename__ = "smoke_attempts"
+    __table_args__ = (
+        UniqueConstraint(
+            "deployment_id",
+            "attempt_number",
+            name="uq_smoke_attempt_deployment_number",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    deployment_id: Mapped[str] = mapped_column(
+        ForeignKey("deployments.id"), index=True
+    )
+    attempt_number: Mapped[int] = mapped_column(Integer)
+    # running | passed | failed | abandoned
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    # background | sweep — who claimed the attempt.
+    source: Mapped[str] = mapped_column(String(20), default="background")
+    claimed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Per-monitor results, same shape as Deployment.smoke_checks.
+    results: Mapped[list] = mapped_column(JSON, default=list)
+
+    deployment: Mapped[Deployment] = relationship(
+        back_populates="smoke_attempt_rows"
+    )
 
 
 class Incident(Base):
