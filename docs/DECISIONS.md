@@ -1,0 +1,52 @@
+# Decision Log
+
+One dated line per decision. Newest first.
+
+- 2026-12-30 — Repository arrangement locked by both developers: repository
+  `DeployWatch` under hh's GitHub account (`jaiwpant-dev`) for hosting,
+  Neeraj (`neerajpandey-codes`) as collaborator with write access from day
+  one. Both developers are equal owners of the work.
+- 2026-12-30 — Deployment chart locked: timeline node per deployment,
+  incident markers, click-to-highlight changed files on the flowchart map.
+  Latency as median/p95 band with cold starts marked and gaps preserved;
+  smoke-check failure is definite red, an incident after a deployment is
+  labelled "suspected", never blame.
+- 2026-12-30 — Ownership locked by both developers: Neeraj takes the
+  CodeSense/engine part (`engine/` + `investigation/`), hh takes
+  DeployWatch (`deploywatch/` + dashboard). Shared: `core/`, API contract,
+  dashboard shell, docs. The investigation data contract is frozen first;
+  every shared PR has exactly one owner; hh reviews the engine spike from
+  the start.
+- 2026-12-30 — Phase 1 includes an engine-integration spike (engine code
+  lands as a module, one repository imports, flowchart map renders; proof
+  only). Leaving engine integration to Phase 3 was judged too risky, and
+  the deployment chart's click-to-highlight depends on it.
+- 2026-12-30 — Product shape locked by both developers (Option 2): new
+  joint repository, separate dashboard-first DeployWatch product, CodeSense
+  engine code as the `engine/` module inside one modular monolith, original
+  CodeSense untouched. Not a feature tab inside the old product, and not a
+  separate engine service.
+- 2026-12-30 — Wedge locked: failure investigation linking a broken
+  endpoint to the deployment commit and affected modules with cited
+  evidence; not a generic uptime dashboard or codebase chatbot (both
+  markets already served by larger tools). Surface is mostly DeployWatch,
+  but investigation carries the value and gets disproportionate care.
+- 2026-12-30 — Modular monolith; no microservices, Redis, or queues in MVP.
+- 2026-12-30 — Supabase Postgres for persistence; monitors, checks, and
+  incidents must survive restarts. Imported repository commit SHA is stored
+  so the snapshot can be re-imported after ephemeral storage is wiped.
+- 2026-12-30 — Checker triggered externally every 5 minutes (GitHub Actions
+  cron) because the free-tier web service sleeps; checker logic written
+  once as a function so an always-on worker can call it later unchanged.
+  The cron schedule stays manual-only until the checker endpoint ships.
+- 2026-12-30 — Incident opens after 2 consecutive failures, closes after 2
+  successes; timeouts distinguished from HTTP errors (free-tier cold
+  starts).
+- 2026-12-30 — Investigation output is a labelled hypothesis with
+  confidence; citations validated against supplied evidence; the product
+  stays useful with the LLM off.
+- 2026-12-30 — MVP has no auth (single workspace, write access key,
+  read-only demo) and public repositories only; auth + GitHub App are
+  Phase 4.
+- 2026-12-30 — API contract frozen before parallel work; frozen-contract
+  changes require both developers' approval.

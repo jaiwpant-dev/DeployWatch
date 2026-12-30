@@ -1,0 +1,26 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #0b1220;
+  color: #e6edf3;
+}
+
+.page {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 4rem 1.5rem;
+}
+
+.tagline {
+  font-size: 1.125rem;
+  line-height: 1.6;
+  color: #b6c2cf;
+}
+
+.status {
+  color: #2dd4bf;
+}
