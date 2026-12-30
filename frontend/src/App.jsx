@@ -15,6 +15,7 @@ import { perfSeries, errorSeries, mapNodes, mapEdges, archNodes, archEdges } fro
 
 const NAV = [
   ["overview", "Overview", "⌂"],
+  ["projects", "Projects", "▦"],
   ["code-maps", "Code Maps", "⑂"],
   ["deployments", "Deployments", "➤"],
   ["issues", "Issues & Investigation", "◎"],
@@ -211,12 +212,17 @@ export default function App() {
 
   const health = detail?.health;
   const openIncidents = incidents.filter((i) => !i.closed_at);
+  // Honest state: no regular check has run yet (health unknown / no
+  // uptime) is "not checked yet", never "healthy/operational".
+  const notCheckedYet = !health || health.state === "unknown" || health.uptime_24h == null;
+  const statusLabel = openIncidents.length > 0 ? "Incident Open"
+    : notCheckedYet ? "Not checked yet" : "All Systems Operational";
   const selectedIncident = incidents.find((i) => i.id === selectedIncidentId) || null;
   const searchHits = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const hits = [];
-    (projects || []).forEach((p) => { if (p.name.toLowerCase().includes(q)) hits.push(["Project", p.name, "overview"]); });
+    (projects || []).forEach((p) => { if (p.name.toLowerCase().includes(q)) hits.push(["Project", p.name, "projects"]); });
     deployments.forEach((d) => { if (d.commit_sha?.toLowerCase().includes(q)) hits.push(["Deployment", shortSha(d.commit_sha), "deployments"]); });
     monitors.forEach((m) => { if (m.name.toLowerCase().includes(q)) hits.push(["Monitor", m.name, "deployments"]); });
     return hits.slice(0, 6);
@@ -396,22 +402,24 @@ export default function App() {
                   <div className="welcome-row">
                     <div>
                       <h1>Welcome back{detail ? `, ${detail.name}` : ""} 👋</h1>
-                      <p className="muted">{openIncidents.length === 0
-                        ? "Everything looks healthy. Here's your project at a glance."
-                        : `${openIncidents.length} open incident${openIncidents.length === 1 ? "" : "s"} need attention.`}</p>
+                      <p className="muted">{openIncidents.length > 0
+                        ? `${openIncidents.length} open incident${openIncidents.length === 1 ? "" : "s"} need attention.`
+                        : notCheckedYet
+                          ? "No monitor check has run yet, so health is unknown — not healthy. Checks run every five minutes once the checker is enabled."
+                          : "Everything looks healthy. Here's your project at a glance."}</p>
                     </div>
-                    <span className={openIncidents.length === 0 ? "status-pill ok" : "status-pill bad"}>
-                      ∿ {openIncidents.length === 0 ? "All Systems Operational" : "Incident Open"}
+                    <span className={openIncidents.length > 0 ? "status-pill bad" : notCheckedYet ? "status-pill" : "status-pill ok"}>
+                      ∿ {statusLabel}
                     </span>
                   </div>
                   <section className="kpi-row" aria-label="Key metrics">
                     <div className="card kpi"><span className="kpi-icon blue">&lt;/&gt;</span>
-                      <span>Services Monitored</span><strong>{monitors.length} <small className="up">↑ +0</small></strong></div>
+                      <span>Services Monitored</span><strong>{monitors.length}</strong></div>
                     <div className="card kpi"><span className="kpi-icon blue">➤</span>
                       <span>Latest Deployment</span>
                       <strong>{shortSha(detail?.latest_deployment?.commit_sha)} {detail?.latest_deployment && <small className="up">●</small>}</strong></div>
                     <div className="card kpi"><span className="kpi-icon blue">∿</span>
-                      <span>API Health</span><strong>{fmtPct(health?.uptime_24h)} <small className="up">↑ +0.1%</small></strong></div>
+                      <span>API Health</span><strong>{fmtPct(health?.uptime_24h)}{notCheckedYet && <small className="muted"> not checked yet</small>}</strong></div>
                     <div className="card kpi"><span className="kpi-icon amber">⚠</span>
                       <span>Open Incidents</span><strong>{health?.open_incidents ?? openIncidents.length} <small className="muted">{openIncidents.length === 0 ? "All Clear" : "Investigate"}</small></strong></div>
                   </section>
@@ -424,7 +432,7 @@ export default function App() {
                 <section className="card">
                   <div className="card-head"><h3><span className="head-icon">➤</span> Recent Deployments</h3>
                     <button type="button" className="link-btn" onClick={() => setView("deployments")}>View all →</button></div>
-                  {deployments.length === 0 && <p className="muted">No deployments recorded yet.</p>}
+                  {deployments.length === 0 && <p className="muted">No deployments recorded yet — record one on the Deployments page or connect the GitHub webhook; nothing is shown until real data exists.</p>}
                   <ul className="recent-list">
                     {deployments.slice(0, 3).map((d) => (
                       <li key={d.id}>
@@ -442,7 +450,9 @@ export default function App() {
                     <button type="button" className="link-btn" onClick={() => setView("issues")}>View details →</button></div>
                   {openIncidents.length === 0 ? (
                     <>
-                      <div className="invest-ok">✓ No open incidents. Monitoring is watching every five minutes.</div>
+                      <div className="invest-ok">{notCheckedYet
+                        ? "No open incidents — but no check has run yet, so nothing has been verified."
+                        : "✓ No open incidents. Monitoring is watching every five minutes."}</div>
                       <p className="muted small">When a check fails twice in a row, an incident opens here with the suspected deployment, changed files and cited evidence.</p>
                     </>
                   ) : (
@@ -457,9 +467,9 @@ export default function App() {
 
                 <section className="card health-card">
                   <div className="card-head"><h3><span className="head-icon">♡</span> Project Health</h3>
-                    <span className="status-pill ok small-pill">◆ {health?.state === "down" ? "Degraded" : "Healthy"}</span></div>
+                    <span className={`status-pill small-pill${health?.state === "down" ? " bad" : notCheckedYet ? "" : " ok"}`}>◆ {health?.state === "down" ? "Degraded" : notCheckedYet ? "Unknown — not checked yet" : "Healthy"}</span></div>
                   <div className="health-body">
-                    <div className="health-ring" style={{ "--pct": health?.uptime_24h ?? 100 }}>
+                    <div className="health-ring" style={{ "--pct": health?.uptime_24h ?? 0 }}>
                       <strong>{fmtPct(health?.uptime_24h)}</strong><span>Overall Health</span>
                     </div>
                     <ul className="health-stats">
@@ -492,6 +502,30 @@ export default function App() {
             </>
           )}
 
+          {view === "projects" && (
+            <>
+              <h1 className="page-title">Projects</h1>
+              <section className="card">
+                <div className="card-head"><h3>All projects</h3>
+                  <button type="button" className="ghost" onClick={refresh}>Refresh</button></div>
+                {(projects || []).length === 0 && !loading && (
+                  <p className="muted">No projects yet. Add your first project below — its repository is imported for the code map.</p>
+                )}
+                <ul className="project-list">
+                  {(projects || []).map((p) => (
+                    <li key={p.id}><button type="button" className={p.id === selectedId ? "project active" : "project"}
+                      onClick={() => setSelectedId(p.id)}>
+                      <span className="project-name">{p.name}</span>
+                      <span className="project-meta">{p.github_owner}/{p.github_repo}</span>
+                      <StateBadge state={p.health?.state} /></button></li>
+                  ))}
+                </ul>
+              </section>
+              {addProjectForm}
+              {monitorSection}
+            </>
+          )}
+
           {view === "code-maps" && (
             <>
               <h1 className="page-title">Code Maps</h1>
@@ -499,7 +533,7 @@ export default function App() {
               <section className="card">
                 <div className="card-head"><h3>Repository dependency map</h3>
                   <span className="muted small">Real import via the CodeSense engine</span></div>
-                <EngineMapPage />
+                <EngineMapPage project={detail} />
               </section>
             </>
           )}

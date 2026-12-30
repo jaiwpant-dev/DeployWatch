@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import FlowMap from "./FlowMap.jsx";
 
 // Code map page: import a public GitHub repository through the engine
@@ -6,15 +6,19 @@ import FlowMap from "./FlowMap.jsx";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
-export default function EngineMapPage() {
+export default function EngineMapPage({ project = null }) {
+  // Reuse the selected project's repository instead of asking for the
+  // GitHub URL again; the input stays for mapping a different repo.
+  const projectUrl = project ? `https://github.com/${project.github_owner}/${project.github_repo}` : "";
+  const autoImportedFor = useRef(null);
   const [githubUrl, setGithubUrl] = useState("");
   const [state, setState] = useState("idle"); // idle | importing | ready | error
   const [message, setMessage] = useState("");
   const [map, setMap] = useState(null);
   const [imported, setImported] = useState(null);
 
-  async function handleSubmit(event) {
-    event.preventDefault();
+  async function handleSubmit(event, urlOverride = "") {
+    event?.preventDefault();
     setState("importing");
     setMessage("Importing repository — this can take a few seconds…");
     setMap(null);
@@ -24,7 +28,7 @@ export default function EngineMapPage() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ github_url: githubUrl.trim() }),
+        body: JSON.stringify({ github_url: (urlOverride || githubUrl.trim() || projectUrl) }),
       });
       const importBody = await importResponse.json();
       if (!importResponse.ok) {
@@ -55,9 +59,19 @@ export default function EngineMapPage() {
     }
   }
 
+  useEffect(() => {
+    if (projectUrl && autoImportedFor.current !== projectUrl) {
+      autoImportedFor.current = projectUrl;
+      setGithubUrl(projectUrl);
+      handleSubmit(null, projectUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectUrl]);
+
   return (
     <section className="engine-map">
-      <h2>Codebase map (engine spike)</h2>
+      <h2>Codebase map{project ? ` — ${project.github_owner}/${project.github_repo}` : ""}</h2>
+      {project && <p className="muted small">Using the selected project's repository automatically. Paste a different URL only to map another repo.</p>}
       <form onSubmit={handleSubmit}>
         <input
           type="url"

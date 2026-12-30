@@ -184,3 +184,13 @@ One dated line per decision. Newest first.
   this mode. Reversible: set the env var to `false` and the existing
   `DEPLOYWATCH_ACCESS_KEY` guard applies again (default in code is
   `false`). Cron secret and webhook HMAC are unaffected.
+
+- 2026-12-30 — Test-point bug fixes (standing bug-fix permission from
+  hh): checker cron schedule enabled (`*/5 * * * *`, both developers
+  approved at go-live; needs `DEPLOYWATCH_API_URL` +
+  `DEPLOYWATCH_CRON_SECRET` repo secrets); one project per GitHub
+  repository enforced case-insensitively (`409 duplicate_project`)
+  with `DELETE /projects/{id}` auditable cascade for duplicate
+  cleanup; dashboard never claims healthy/operational before a
+  regular check has run ("Not checked yet"); Projects in the left
+  menu; Code Maps auto-uses the selected project's repository.
