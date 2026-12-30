@@ -16,17 +16,28 @@ Honest limitation: if the process restarts or sleeps through the delay
 window, the smoke run is lost and the deployment stays "pending" until a
 later slice adds a durable worker/sweep. Smoke checks are recorded as
 checks against the deployment but do not drive the incident state
-machine; the regular checker governs incidents.
+machine and do not touch monitor state (current_state, last_checked_at,
+consecutive counters): a smoke failure against a deployment that may not
+be live yet must not show the dashboard "down". The regular checker
+governs monitor state and incidents.
+
+Deployments are deduplicated on project + commit_sha: a push webhook and
+a deployment_status success for the same commit (or a manual re-record)
+are one deployment, one timeline node, one smoke run. previous_sha
+chains by record creation order (created_at), never by deployed_at —
+head-commit timestamps can arrive out of order and would invert the
+chain investigation compare_range depends on.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -46,29 +57,69 @@ def create_deployment(
     note: str | None = None,
     message: str | None = None,
     deployed_at: datetime | None = None,
-) -> Deployment:
+) -> tuple[Deployment, bool]:
+    """Record a deployment; return (deployment, created).
+
+    Deduplicated on project + commit_sha: if that deployment already
+    exists (push webhook + deployment_status for one commit, or a manual
+    re-record), the existing row is returned with created=False and no
+    second smoke run is scheduled by callers. previous_sha is the last
+    deployment recorded for the project (creation order), regardless of
+    deployed_at.
+    """
+    sha = commit_sha.lower()
+    existing = db.scalar(
+        select(Deployment).where(
+            Deployment.project_id == project.id, Deployment.commit_sha == sha
+        )
+    )
+    if existing is not None:
+        return existing, False
     previous = db.scalar(
         select(Deployment)
         .where(Deployment.project_id == project.id)
-        .order_by(Deployment.deployed_at.desc(), Deployment.created_at.desc())
+        .order_by(Deployment.created_at.desc(), Deployment.id.desc())
         .limit(1)
     )
+    created_at = datetime.now(UTC)
+    if previous is not None:
+        prev_created = previous.created_at
+        if prev_created.tzinfo is None:
+            prev_created = prev_created.replace(tzinfo=UTC)
+        if created_at <= prev_created:
+            # Keep created_at strictly increasing per project so creation
+            # order (and the previous_sha chain) is unambiguous even when
+            # records land within the same clock tick.
+            created_at = prev_created + timedelta(microseconds=1)
     deployment = Deployment(
         project_id=project.id,
-        commit_sha=commit_sha.lower(),
+        commit_sha=sha,
         previous_sha=previous.commit_sha if previous else None,
         branch=branch,
         note=note,
         message=message,
         source=source,
-        deployed_at=deployed_at or datetime.now(UTC),
+        deployed_at=deployed_at or created_at,
         smoke_status="pending",
         smoke_checks=[],
+        created_at=created_at,
     )
     db.add(deployment)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Concurrent duplicate (unique project+sha): acknowledge existing.
+        db.rollback()
+        existing = db.scalar(
+            select(Deployment).where(
+                Deployment.project_id == project.id, Deployment.commit_sha == sha
+            )
+        )
+        if existing is not None:
+            return existing, False
+        raise
     db.refresh(deployment)
-    return deployment
+    return deployment, True
 
 
 def _previous_latency(db: Session, monitor_id: str, deployment_id: str) -> int | None:

@@ -11,7 +11,15 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -86,6 +94,11 @@ class Check(Base):
 
 class Deployment(Base):
     __tablename__ = "deployments"
+    # One deployment per project + commit: a push webhook and a
+    # deployment_status success for the same SHA are the same deployment.
+    __table_args__ = (
+        UniqueConstraint("project_id", "commit_sha", name="uq_deployment_project_sha"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)

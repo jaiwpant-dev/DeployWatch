@@ -2,6 +2,16 @@
 
 One dated line per decision. Newest first.
 
+- 2026-12-30 — Deployment identity and ordering (junior-review fixes):
+  deployments deduplicate on project + commit_sha (unique constraint), so
+  a push webhook and a deployment_status success for one commit are one
+  deployment, one timeline node, one smoke run; manual re-recording the
+  same SHA returns the existing deployment. previous_sha chains by record
+  creation order, never deployed_at (head-commit timestamps can invert
+  the chain investigation compare_range depends on). Smoke checks record
+  against the deployment only and never touch monitor
+  current_state/last_checked_at/counters.
+
 - 2026-12-30 — Smoke-check timing rule decided before Phase 2: a push
   webhook does not mean the new deployment is live, so smoke checks wait
   an initial delay (default 60s, `DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS`),

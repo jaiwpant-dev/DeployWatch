@@ -86,9 +86,11 @@ def run_monitor_check(
     """Run one check; return (check, incident_opened, incident_closed).
 
     Smoke checks pass drive_incidents=False: they are recorded as evidence
-    against their deployment, but retry attempts against a deployment that
-    may not be live yet must not open/close incidents or move the
-    consecutive counters. The regular checker governs incidents.
+    against their deployment only. Retry attempts against a deployment
+    that may not be live yet must not open/close incidents, move the
+    consecutive counters, or touch monitor current_state/last_checked_at
+    (a smoke failure must not show the dashboard "down" before the
+    deployment is live). The regular checker governs monitor state.
     """
     checked_at = now or datetime.now(UTC)
     own_client = client is None
@@ -111,7 +113,7 @@ def run_monitor_check(
     latest_deployment = db.scalar(
         select(Deployment)
         .where(Deployment.project_id == monitor.project_id)
-        .order_by(Deployment.deployed_at.desc())
+        .order_by(Deployment.created_at.desc(), Deployment.id.desc())
         .limit(1)
     )
     check = Check(
@@ -127,9 +129,9 @@ def run_monitor_check(
     )
     db.add(check)
 
-    monitor.last_checked_at = checked_at
-    monitor.current_state = "up" if ok else "down"
     if drive_incidents:
+        monitor.last_checked_at = checked_at
+        monitor.current_state = "up" if ok else "down"
         if ok:
             monitor.consecutive_successes += 1
             monitor.consecutive_failures = 0

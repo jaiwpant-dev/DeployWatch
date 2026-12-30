@@ -15,7 +15,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Header,
+    Query,
+    Request,
+    Response,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -139,7 +147,7 @@ def get_project(project_id: str, db: DbSession) -> dict:
     latest = db.scalar(
         select(Deployment)
         .where(Deployment.project_id == project.id)
-        .order_by(Deployment.deployed_at.desc())
+        .order_by(Deployment.created_at.desc(), Deployment.id.desc())
         .limit(1)
     )
     body = project_dict(project)
@@ -255,13 +263,19 @@ def record_deployment(
     project_id: str,
     payload: DeploymentCreate,
     background: BackgroundTasks,
+    response: Response,
     db: DbSession,
 ) -> dict:
+    """Record a deployment, deduplicated on project + commit_sha.
+
+    Re-recording the same SHA returns the existing deployment with 200
+    and schedules no second smoke run; a new deployment returns 201.
+    """
     project = _get_project(db, project_id)
     deployed_at = payload.deployed_at
     if deployed_at is not None and deployed_at.tzinfo is None:
         deployed_at = deployed_at.replace(tzinfo=UTC)
-    deployment = create_deployment(
+    deployment, created = create_deployment(
         db,
         project,
         commit_sha=payload.commit_sha,
@@ -271,7 +285,10 @@ def record_deployment(
         message=payload.message,
         deployed_at=deployed_at,
     )
-    _schedule_smoke(background, deployment.id)
+    if created:
+        _schedule_smoke(background, deployment.id)
+    else:
+        response.status_code = 200
     return deployment_dict(deployment)
 
 
@@ -281,7 +298,7 @@ def list_deployments(project_id: str, db: DbSession) -> dict:
     deployments = db.scalars(
         select(Deployment)
         .where(Deployment.project_id == project.id)
-        .order_by(Deployment.deployed_at.desc(), Deployment.created_at.desc())
+        .order_by(Deployment.created_at.desc(), Deployment.id.desc())
     ).all()
     return {"deployments": [deployment_dict(d) for d in deployments]}
 

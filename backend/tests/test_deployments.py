@@ -199,10 +199,11 @@ def test_smoke_defaults_match_timing_rule():
 def test_incident_suspects_recorded_deployment(client, project, db_session):
     monitor = _monitor(db_session, project["id"])
     now = datetime.now(UTC)
-    deployment = deployments_module.create_deployment(
+    deployment, created = deployments_module.create_deployment(
         db_session, db_session.get(Project, project["id"]),
         commit_sha=SHA1, deployed_at=now - timedelta(minutes=10),
     )
+    assert created
     failing = _client(lambda req: httpx.Response(500, text="err"))
     checker.run_monitor_check(db_session, monitor, client=failing, now=now)
     checker.run_monitor_check(db_session, monitor, client=failing, now=now)
@@ -306,3 +307,102 @@ def test_webhook_signature_enforced_when_secret_set(client, project, db_session)
         assert db_session.query(Deployment).count() == 1
     finally:
         object.__setattr__(settings, "github_webhook_secret", None)
+
+
+# --- junior-review fixes: dedup, chain order, smoke isolation ---------------
+
+def test_push_then_deployment_status_same_sha_one_deployment(
+    client, project, db_session, _no_dns_and_no_background
+):
+    push = _post_webhook(client, _push_payload(sha=SHA1), delivery="d-push")
+    assert push.status_code == 202 and push.json()["deployments"] == 1
+    payload = {
+        "deployment": {"sha": SHA1, "ref": "main", "environment": "production",
+                       "description": "release"},
+        "deployment_status": {"state": "success",
+                              "updated_at": "2026-12-30T11:00:00Z"},
+        "repository": {"name": "repo", "full_name": "owner/repo",
+                       "owner": {"login": "owner"}},
+    }
+    status = _post_webhook(
+        client, payload, event="deployment_status", delivery="d-status"
+    )
+    assert status.status_code == 202
+    assert status.json()["deployments"] == 0  # no new deployment
+    assert db_session.query(Deployment).count() == 1  # one timeline node
+    deployment = db_session.query(Deployment).one()
+    assert deployment.previous_sha is None  # chain never points at itself
+    assert _no_dns_and_no_background == [deployment.id]  # smoke runs once
+    event = (
+        db_session.query(WebhookEvent)
+        .filter(WebhookEvent.delivery_id == "d-status")
+        .one()
+    )
+    assert "duplicate" in event.result
+
+
+def test_manual_duplicate_sha_returns_existing(
+    client, project, db_session, _no_dns_and_no_background
+):
+    first = client.post(
+        f"/projects/{project['id']}/deployments", json={"commit_sha": SHA1}
+    )
+    assert first.status_code == 201
+    again = client.post(
+        f"/projects/{project['id']}/deployments",
+        json={"commit_sha": SHA1.upper(), "note": "re-record"},
+    )
+    assert again.status_code == 200
+    assert again.json()["id"] == first.json()["id"]
+    assert db_session.query(Deployment).count() == 1
+    assert _no_dns_and_no_background == [first.json()["id"]]  # no 2nd smoke
+
+
+def test_previous_sha_follows_creation_order_not_deployed_at(client, project):
+    # Older head-commit timestamps recorded later must not invert the chain.
+    sha_c = "c" * 40
+    a = client.post(
+        f"/projects/{project['id']}/deployments",
+        json={"commit_sha": SHA1, "deployed_at": "2026-12-30T12:00:00Z"},
+    ).json()
+    b = client.post(
+        f"/projects/{project['id']}/deployments",
+        json={"commit_sha": SHA2, "deployed_at": "2026-12-30T09:00:00Z"},
+    ).json()
+    c = client.post(
+        f"/projects/{project['id']}/deployments",
+        json={"commit_sha": sha_c, "deployed_at": "2026-12-30T08:00:00Z"},
+    ).json()
+    assert a["previous_sha"] is None
+    assert b["previous_sha"] == SHA1
+    assert c["previous_sha"] == SHA2
+    listed = client.get(f"/projects/{project['id']}/deployments").json()["deployments"]
+    assert [d["commit_sha"] for d in listed] == [sha_c, SHA2, SHA1]
+    detail = client.get(f"/projects/{project['id']}").json()
+    assert detail["latest_deployment"]["commit_sha"] == sha_c
+
+
+def test_smoke_failure_leaves_monitor_state_unchanged(client, project, db_session):
+    monitor = _monitor(db_session, project["id"])
+    checked = datetime(2026, 12, 30, 10, 0, tzinfo=UTC)
+    monitor.current_state = "up"
+    monitor.last_checked_at = checked
+    monitor.consecutive_successes = 2
+    monitor.consecutive_failures = 0
+    db_session.commit()
+    deployment = _deployment(db_session, project["id"])
+    result = deployments_module.run_smoke_checks(
+        db_session, deployment,
+        client=_client(lambda req: httpx.Response(500, text="boom")),
+        sleep=lambda s: None, initial_delay=0, retry_delay=0, max_attempts=3,
+    )
+    assert result.smoke_status == "failed"  # recorded against deployment
+    db_session.refresh(monitor)
+    assert monitor.current_state == "up"  # dashboard does not flip down
+    last = monitor.last_checked_at
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    assert last == checked
+    assert monitor.consecutive_failures == 0
+    assert monitor.consecutive_successes == 2
+    assert db_session.query(Incident).count() == 0

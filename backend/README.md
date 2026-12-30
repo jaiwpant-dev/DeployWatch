@@ -96,8 +96,12 @@ ruff check .
 - `POST /projects/{id}/deployments` records a deployment manually
   (`commit_sha`, optional `branch`, `note`, `message`, `deployed_at`,
   `source` manual|webhook) and schedules smoke checks; the response is
-  `201` with `smoke_status: "pending"`. `previous_sha` is the prior
-  deployment's commit. `GET /projects/{id}/deployments` lists history
+  `201` with `smoke_status: "pending"`. Deployments deduplicate on
+  project + `commit_sha`: re-recording the same SHA (or a push webhook
+  plus a `deployment_status` success for one commit) returns the existing
+  deployment (`200` for manual) and schedules no second smoke run.
+  `previous_sha` is the previously *recorded* deployment's commit
+  (creation order, never `deployed_at`, which can arrive out of order). `GET /projects/{id}/deployments` lists history
   newest first with smoke status and per-monitor smoke results
   (`prev_latency_ms` is the monitor's last latency before the smoke run).
   `GET /projects` lists projects with health for the dashboard.
@@ -119,7 +123,10 @@ ruff check .
 - Smoke runs as an in-process background task for the MVP: if the process
   restarts or sleeps during the delay, that smoke run is lost and the
   deployment remains `pending` until a later durable worker/sweep. Smoke
-  checks are recorded against the deployment but do not open/close
-  incidents or move consecutive counters; the regular checker does.
+  checks are recorded against the deployment only: they do not open/close
+  incidents, move consecutive counters, or touch monitor
+  `current_state`/`last_checked_at` — a smoke failure must not show the
+  dashboard "down" before the deployment is live. The regular checker
+  governs monitor state.
 - CORS origins for the dashboard come from `DEPLOYWATCH_CORS_ORIGINS`
   (comma-separated; default local Vite origins). Never `*`.

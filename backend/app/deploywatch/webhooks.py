@@ -14,6 +14,9 @@ Processed events:
 - deployment_status with state "success" for a production environment
   -> deployment (source webhook)
 Everything else is stored and acknowledged without creating a deployment.
+A push and a deployment_status success for the same commit deduplicate
+to one deployment (project + commit_sha); the second delivery creates
+nothing and schedules no second smoke run.
 """
 
 from __future__ import annotations
@@ -136,12 +139,17 @@ def process_webhook(
     deployments: list[Deployment] = []
     if spec is not None:
         for project in _matching_projects(db, payload):
-            deployments.append(
-                create_deployment(db, project, source="webhook", **spec)
+            deployment, created = create_deployment(
+                db, project, source="webhook", **spec
             )
+            if created:
+                deployments.append(deployment)
     record.processed_at = datetime.now(UTC)
-    record.result = (
-        f"created {len(deployments)} deployment(s)" if spec else "ignored"
-    )
+    if spec is None:
+        record.result = "ignored"
+    elif deployments:
+        record.result = f"created {len(deployments)} deployment(s)"
+    else:
+        record.result = "duplicate deployment (already recorded)"
     db.commit()
     return deployments, False
