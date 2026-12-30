@@ -131,3 +131,16 @@ One dated line per decision. Newest first.
   means no investigation has run yet and offers the run action.
   Changed files feed `highlightedPaths` state in the dashboard, the
   seam FlowMap consumes at engine merge.
+
+- 2026-12-30 — README/demo polish + go-live final check (hh side):
+  root README rewritten to current honest status (working now vs
+  investigation service being connected vs not in MVP), local
+  quickstart, structure, contributing rules. Demo seed
+  (`backend/scripts/seed_demo.py`) creates one clearly-labelled
+  sample project/monitors/deployments/incident in local SQLite only
+  and refuses non-SQLite `DATABASE_URL` so demo data can never land
+  in production; idempotent without `--reset`.
+  `docs/GO-LIVE-CHECKLIST.md` orders go-live steps with an owner
+  (hh/Neeraj/either) per step, secrets locations, and the still-open
+  checker-cron decision as an explicit developer item — the
+  checklist does not settle it.

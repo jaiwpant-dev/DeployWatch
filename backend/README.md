@@ -41,6 +41,15 @@ appear automatically). Production schema changes go through Alembic
 migrations — see "Migrations" below and
 [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
+Demo data for a local dashboard walkthrough (one clearly-labelled
+sample project with monitors, check history, deployments, and an
+open incident). Local SQLite only — the script refuses any
+non-SQLite `DATABASE_URL`, so it cannot seed production:
+
+```bash
+python scripts/seed_demo.py            # add --reset to reseed
+```
+
 ## Configuration
 
 Names only; real values live in the hosting environment (see
