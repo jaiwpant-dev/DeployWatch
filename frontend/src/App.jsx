@@ -52,7 +52,20 @@ function line(points, w, h, max) {
 }
 
 export default function App() {
-  const [view, setView] = useState("overview");
+  const viewFromHash = () => {
+    const slug = window.location.hash.replace(/^#\/?/, "");
+    if (!slug) return "overview";
+    return NAV.some(([id]) => id === slug) ? slug : "not-found";
+  };
+  const [view, setViewState] = useState(viewFromHash);
+  const setView = useCallback((next) => {
+    window.location.hash = next === "overview" ? "/" : `/${next}`;
+  }, []);
+  useEffect(() => {
+    const onHash = () => setViewState(viewFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [projects, setProjects] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -251,7 +264,7 @@ export default function App() {
         </div>
         <nav aria-label="Primary">
           {NAV.map(([id, label, icon]) => (
-            <button key={id} type="button" className={view === id ? "nav-item active" : "nav-item"}
+            <button key={id} type="button" className={view === id ? "nav-item active" : "nav-item"} aria-current={view === id ? "page" : undefined}
               onClick={() => setView(id)}><span aria-hidden="true">{icon}</span>{label}</button>
           ))}
         </nav>
@@ -290,6 +303,12 @@ export default function App() {
           {notice && <div className="banner banner-ok" role="status">{notice} <button type="button" className="link-btn" onClick={() => setNotice("")}>Dismiss</button></div>}
           {loading && <p className="muted">Loading projects…</p>}
 
+          {view === "not-found" && (
+            <section className="card"><h1 className="page-title">Page not found</h1>
+              <p className="muted">This DeployWatch page does not exist.</p>
+              <button type="button" className="ghost" onClick={() => setView("overview")}>Go to overview</button>
+            </section>
+          )}
           {view === "overview" && (
             <>
               <div className="overview-grid">
