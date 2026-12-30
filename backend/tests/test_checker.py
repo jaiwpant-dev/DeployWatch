@@ -152,3 +152,14 @@ def test_run_due_checks_idempotent(db_session) -> None:
     assert first == {"checked": 1, "opened_incidents": 0, "closed_incidents": 0}
     second = checker.run_due_checks(db_session, client=client)
     assert second == {"checked": 0, "opened_incidents": 0, "closed_incidents": 0}
+
+
+def test_run_due_checks_skips_when_run_in_progress(db_session):
+    _project_monitor(db_session)
+
+    assert checker._run_lock.acquire(blocking=False)
+    try:
+        result = checker.run_due_checks(db_session)
+    finally:
+        checker._run_lock.release()
+    assert result == {"checked": 0, "opened_incidents": 0, "closed_incidents": 0}
