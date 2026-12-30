@@ -9,10 +9,15 @@ preserved, one node per deployment (green only on smoke pass, definite
 red only on smoke failure, "suspected" label when an incident followed),
 incident markers, and a click-to-select detail with the changed-files
 panel. The Code map view renders the CodeSense engine flowchart for an
-imported repository; highlighting changed files on it lands with the
-investigation wiring (`onSelectDeployment` is the seam), and the
-investigation view is Phase 3. Every control works against the real
-API; there are no placeholder buttons.
+imported repository. Selecting an incident opens the investigation
+panel (`src/InvestigationPanel.jsx`), which consumes the frozen
+contract shape: suspected deployment, compare range, changed files,
+affected modules with reasons, check-first order, citations, and
+confidence. Until the investigation service is wired in the API answers
+`501 investigation_not_available` and the panel says so honestly;
+changed files feed the dashboard's `highlightedPaths` state, the seam
+FlowMap consumes. Every control works against the real API; there are
+no placeholder buttons.
 
 ## Run locally
 

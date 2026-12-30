@@ -117,3 +117,17 @@ One dated line per decision. Newest first.
   stamp `0001_initial` then upgrade). Local development still boots
   with `create_all`. Migrations are run manually for now, not wired
   into the Render start command.
+
+- 2026-12-30 — Investigation UI shell (hh side) consumes the frozen
+  contract shape exactly (`POST /incidents/{id}/investigate`,
+  `GET /incidents/{id}/investigation`): suspected deployment labelled
+  suspected, compare range, changed files, affected modules with
+  reasons, check-first order, `path:start–end` citations, confidence
+  badge, `llm_available: false` shows deterministic evidence only.
+  Until Neeraj's investigation service is wired in, the backend
+  answers an honest `501 investigation_not_available` (unknown
+  incident still 404) so the dashboard shows "being connected"
+  instead of fabricating evidence; a plain 404 from the real service
+  means no investigation has run yet and offers the run action.
+  Changed files feed `highlightedPaths` state in the dashboard, the
+  seam FlowMap consumes at engine merge.
