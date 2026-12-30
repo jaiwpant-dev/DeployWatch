@@ -89,9 +89,16 @@ class Settings:
             smoke_max_attempts=_positive_int_env(
                 "DEPLOYWATCH_SMOKE_MAX_ATTEMPTS", cls.smoke_max_attempts
             ),
+            # DEPLOYWATCH_CORS_ORIGINS is the canonical name (docs,
+            # render.yaml, .env.example); CORS_ORIGINS is accepted as a
+            # fallback because the engine module used that name. Canonical
+            # wins when both are set.
             cors_origins=tuple(
                 origin.strip()
-                for origin in os.environ.get("DEPLOYWATCH_CORS_ORIGINS", "").split(",")
+                for origin in (
+                    os.environ.get("DEPLOYWATCH_CORS_ORIGINS")
+                    or os.environ.get("CORS_ORIGINS", "")
+                ).split(",")
                 if origin.strip()
             )
             or cls.cors_origins,

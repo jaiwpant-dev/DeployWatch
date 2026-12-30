@@ -92,3 +92,12 @@ One dated line per decision. Newest first.
   is null (unknown) until engine wiring computes it; clicking a node
   selects the deployment now, flowchart highlight lands with that
   wiring.
+- 2026-12-30 — Production deployment prep: backend on Render free tier
+  via `render.yaml` (health check `/health`, secrets prompted in the
+  dashboard, never in the repo), dashboard on Vercel
+  (`frontend/vercel.json`, root directory `frontend`), Supabase
+  Postgres via `DATABASE_URL`. Runbook: `docs/DEPLOYMENT.md`.
+  `DEPLOYWATCH_CORS_ORIGINS` is the canonical CORS env name; legacy
+  `CORS_ORIGINS` is read as a fallback only. Checker cron schedule
+  stays commented out until the developers settle enable-now vs
+  contract amendment; the runbook documents the exact two-line change.
