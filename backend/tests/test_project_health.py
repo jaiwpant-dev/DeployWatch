@@ -81,7 +81,7 @@ def test_regular_checks_still_counted(db_session) -> None:
     health = project_health(db_session, project, now=NOW)
     assert health["uptime_24h"] == 50.0
     assert health["uptime_7d"] == 50.0
-    assert health["state"] == "up"  # no open incident; regular checks ran
+    assert health["state"] == "down"  # latest regular check failed (H5)
 
 
 def test_no_regular_checks_honest_nulls(db_session) -> None:
@@ -98,3 +98,40 @@ def test_no_regular_checks_honest_nulls(db_session) -> None:
     assert health["latency_median_ms"] is None
     assert health["latency_p95_ms"] is None
     assert health["open_incidents"] == 0
+
+
+def test_health_unknown_when_latest_check_stale(db_session) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.deploywatch.models import Check, Monitor, Project
+    from app.deploywatch.services import project_health
+
+    project = Project(name="Demo", github_owner="o", github_repo="r",
+                      production_url="https://example.com")
+    db_session.add(project); db_session.commit()
+    monitor = Monitor(project_id=project.id, name="home", url="https://example.com")
+    db_session.add(monitor); db_session.commit()
+    db_session.add(Check(monitor_id=monitor.id, ok=True, status_code=200,
+                         latency_ms=100, checked_at=datetime.now(UTC) - timedelta(hours=3)))
+    db_session.commit()
+    health = project_health(db_session, project)
+    assert health["state"] == "unknown"
+
+
+def test_health_down_when_latest_check_failed(db_session) -> None:
+    from datetime import UTC, datetime
+
+    from app.deploywatch.models import Check, Monitor, Project
+    from app.deploywatch.services import project_health
+
+    project = Project(name="Demo", github_owner="o", github_repo="r",
+                      production_url="https://example.com")
+    db_session.add(project); db_session.commit()
+    monitor = Monitor(project_id=project.id, name="home", url="https://example.com")
+    db_session.add(monitor); db_session.commit()
+    db_session.add(Check(monitor_id=monitor.id, ok=False, status_code=500,
+                         latency_ms=100, checked_at=datetime.now(UTC)))
+    db_session.commit()
+    health = project_health(db_session, project)
+    assert health["state"] == "down"
+    assert health["uptime_24h"] == 0.0
