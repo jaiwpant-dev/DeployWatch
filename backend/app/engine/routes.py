@@ -35,6 +35,7 @@ from app.engine.storage import (
 router = APIRouter(prefix="/engine", tags=["engine"])
 
 MAX_SEARCH_MATCHES = 500
+DEFAULT_SEARCH_MATCHES = 100
 
 
 class EngineImportRequest(BaseModel):
@@ -134,14 +135,81 @@ def get_repository_map(repository_id: str) -> RepositoryMapResponse:
     return build_repository_map(repository_id, file_paths, contents)
 
 
+@router.post("/repositories/{repository_id}/refresh")
+def refresh_repository(
+    repository_id: str,
+    x_access_key: str | None = Header(default=None),
+) -> dict[str, object]:
+    """Force re-import of the latest commit (stale-snapshot fix).
+
+    Write endpoint, same access-key rule as import. Also backfills
+    the durable Project row's imported_commit_sha when a project owns
+    this repository_id, so investigation confidence is no longer
+    capped by a stale/null SHA.
+    """
+    _require_access_key(x_access_key)
+    settings = get_engine_settings()
+    metadata = read_metadata(settings.storage_dir, repository_id)
+    if metadata:
+        owner = str(metadata["github_owner"])
+        repo = str(metadata["github_repo"])
+    else:
+        source = _project_snapshot_source(repository_id)
+        if source is None:
+            raise RepositoryNotFoundError
+        owner, repo, _sha = source
+    result = GitHubEngineImporter(settings).refresh_snapshot(
+        owner, repo, repository_id
+    )
+    _backfill_project_sha(repository_id, result.imported_commit_sha)
+    return {
+        "repository_id": result.repository_id,
+        "github_owner": result.github_owner,
+        "github_repo": result.github_repo,
+        "imported_commit_sha": result.imported_commit_sha,
+        "file_count": result.file_count,
+        "total_bytes": result.total_bytes,
+    }
+
+
+def _backfill_project_sha(repository_id: str, sha: str | None) -> None:
+    if not sha:
+        return
+    try:
+        from sqlalchemy import select
+
+        from app.core.db import SessionLocal
+        from app.deploywatch.models import Project
+    except Exception:  # noqa: BLE001 - best-effort backfill
+        return
+    db = SessionLocal()
+    try:
+        project = db.scalar(
+            select(Project).where(Project.repository_id == repository_id)
+        )
+        if project is not None and project.imported_commit_sha != sha:
+            project.imported_commit_sha = sha
+            db.commit()
+    except Exception:  # noqa: BLE001 - best-effort backfill
+        db.rollback()
+    finally:
+        db.close()
+
+
 @router.get("/repositories/{repository_id}/search")
 def search_repository(
     repository_id: str,
     q: str = Query(min_length=1, max_length=200),
     context_lines: int = Query(default=0, ge=0, le=20),
+    limit: int = Query(default=DEFAULT_SEARCH_MATCHES, ge=1, le=MAX_SEARCH_MATCHES),
 ) -> dict[str, object]:
+    query = q.strip()
+    if not query:
+        raise EngineError(
+            "Search query must not be blank.", status_code=422
+        )
     root = _ensure_snapshot(repository_id)
-    needle = q.casefold()
+    needle = query.casefold()
     matches: list[dict[str, object]] = []
     truncated = False
 
@@ -155,7 +223,7 @@ def search_repository(
         lines = content.splitlines()
         for line_number, line in enumerate(lines, start=1):
             if needle in line.casefold():
-                if len(matches) == MAX_SEARCH_MATCHES:
+                if len(matches) == limit:
                     truncated = True
                     break
                 match: dict[str, object] = {
@@ -175,7 +243,7 @@ def search_repository(
 
     return {
         "repository_id": repository_id,
-        "query": q,
+        "query": query,
         "matches": matches,
         "truncated": truncated,
     }

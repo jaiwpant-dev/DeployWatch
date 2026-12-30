@@ -58,9 +58,18 @@ def ensure_project_snapshot(project) -> ImportResult:
     driven from ``github_owner`` / ``github_repo`` /
     ``imported_commit_sha`` / ``repository_id`` stored on the row.
     """
-    return engine_importer.ensure_snapshot(
+    result = engine_importer.ensure_snapshot(
         project.github_owner,
         project.github_repo,
         project.imported_commit_sha,
         repository_id=project.repository_id,
     )
+    # Backfill: a re-import after a wipe (or with a previously null
+    # SHA) resolves the exact commit; keep the durable row honest so
+    # investigation confidence is not capped by a stale/null SHA.
+    # The caller owns the DB session/commit.
+    if result.imported_commit_sha:
+        project.imported_commit_sha = result.imported_commit_sha
+    if result.repository_id:
+        project.repository_id = result.repository_id
+    return result
