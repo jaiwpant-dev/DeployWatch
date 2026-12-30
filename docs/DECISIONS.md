@@ -2,6 +2,15 @@
 
 One dated line per decision. Newest first.
 
+- 2026-12-30 — Checker timeout defaults to 75s
+  (`DEPLOYWATCH_CHECK_TIMEOUT_SECONDS`), well above the 10s cold-start
+  threshold: a sleeping free-tier site wakes in 30–60s, so a 10s timeout
+  turned wakes into failures/false incidents and made `cold_start`
+  unreachable. Due checks stay sequential in the MVP (run duration is the
+  sum of its checks). The checker cron schedule is enabled with the
+  production deployment slice, not the endpoint PR, because the endpoint
+  is not deployed yet.
+
 - 2026-12-30 — Repository arrangement locked by both developers: repository
   `DeployWatch` under hh's GitHub account (`jaiwpant-dev`) for hosting,
   Neeraj (`neerajpandey-codes`) as collaborator with write access from day

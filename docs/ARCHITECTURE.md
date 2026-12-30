@@ -36,8 +36,11 @@ store the imported repository commit SHA for re-import.
 
 `run_due_checks()` is a plain function. MVP trigger: GitHub Actions cron
 every 5 minutes → `POST /internal/run-due-checks` with a shared secret. The
-cron schedule stays disabled (manual dispatch only) until that endpoint
-ships in Phase 1, and is enabled in the same PR that adds the endpoint.
+cron schedule stays disabled (manual dispatch only) until the production
+deployment slice: the endpoint existing in code is not enough, it must be
+deployed and reachable, otherwise the schedule only produces failing runs.
+Due checks run sequentially in the MVP, so a run's duration is the sum of
+its checks (several sleeping monitors waking can take minutes).
 Later: an always-on worker loop calling the same function. Checks record
 actual timestamps; uptime is computed from checks that ran, and gaps are
 shown as no-data, never silently counted as up or down.
@@ -61,8 +64,9 @@ rather than firing immediately at the old version.
 ## Security
 
 - SSRF guard on every monitor URL and redirect: public IPs only, http/https
-  only, 10s timeout, 256 KB response cap, no stored credentials sent to
-  targets.
+  only, 75s default timeout (`DEPLOYWATCH_CHECK_TIMEOUT_SECONDS`, kept well
+  above the 10s cold-start threshold so sleeping sites can wake and pass),
+  256 KB response cap, no stored credentials sent to targets.
 - Webhooks: HMAC-SHA256 over the raw body, constant-time compare,
   store-then-process, deduplicate on delivery ID (GitHub does not
   auto-retry).
