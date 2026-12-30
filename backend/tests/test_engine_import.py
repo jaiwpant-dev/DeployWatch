@@ -97,6 +97,31 @@ class ResolveCommitShaTests(unittest.TestCase):
 
         self.assertIsNone(resolve_commit_sha("o", "r", None, opener=boom))
 
+    def test_api_rate_limit_falls_back_to_git_refs(self):
+        # Render shared egress exhausts the unauthenticated REST API
+        # limit; info/refs must still resolve HEAD without a token.
+        def pkt(payload: bytes) -> bytes:
+            return f"{len(payload) + 4:04x}".encode() + payload
+
+        body = (
+            pkt(b"# service=git-upload-pack\n")
+            + b"0000"
+            + pkt(FAKE_SHA.encode() + b" HEAD\x00multi_ack symref=HEAD:refs/heads/main\n")
+            + pkt(FAKE_SHA.encode() + b" refs/heads/main\n")
+            + b"0000"
+        )
+        seen = []
+
+        def fake_opener(request, timeout):
+            seen.append(request.full_url)
+            if "api.github.com" in request.full_url:
+                raise OSError("rate limited")
+            return io.BytesIO(body)
+
+        sha = resolve_commit_sha("owner", "repo", None, opener=fake_opener)
+        self.assertEqual(sha, FAKE_SHA)
+        self.assertTrue(any("info/refs" in url for url in seen))
+
 
 class ImporterTests(unittest.TestCase):
     def setUp(self):
