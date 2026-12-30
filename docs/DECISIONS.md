@@ -161,3 +161,17 @@ One dated line per decision. Newest first.
   run no longer drags uptime down and a project with only smoke checks
   reads `unknown` with null uptime/latency. Response shape unchanged,
   so the frozen contract needs no amendment.
+
+- 2026-12-30 — Investigation endpoint wired (Neeraj side): the honest
+  501 stub is replaced by the real service on the frozen contract
+  paths. Results persist in a new `investigations` table (Alembic
+  `0004_investigations`, append-only; GET serves the latest, 404
+  `investigation_not_found` before the first run). Compare range is
+  previous deployment (stored `previous_sha` chain, creation-order
+  fallback) to suspected deployment; snapshot/graph access is driven
+  from the durable Project row via `ensure_project_snapshot`, and a
+  snapshot that cannot be restored degrades to compare-only evidence
+  with no mapping/citations claimed. The LLM hypothesis must cite
+  only evidence paths; no key, provider failure, or invalid citation
+  falls back to `llm_available: false` with deterministic evidence
+  intact. Suspected remains suspicion, never blame.

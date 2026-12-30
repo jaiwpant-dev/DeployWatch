@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -216,3 +217,35 @@ class WebhookEvent(Base):
         DateTime(timezone=True), nullable=True
     )
     result: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class Investigation(Base):
+    """One persisted failure investigation (frozen contract shape).
+
+    Rows are append-only evidence: re-running an investigation creates
+    a new row and GET serves the latest. ``suspected_deployment_id``
+    is suspicion, never blame. Alembic 0004 creates the table in
+    production; ``create_all`` adds it locally (new table only).
+    """
+
+    __tablename__ = "investigations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("incidents.id"), index=True
+    )
+    suspected_deployment_id: Mapped[str | None] = mapped_column(
+        ForeignKey("deployments.id"), nullable=True
+    )
+    base_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    head_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    confidence: Mapped[str] = mapped_column(String(20), default="low")
+    changed_files: Mapped[list] = mapped_column(JSON, default=list)
+    affected_modules: Mapped[list] = mapped_column(JSON, default=list)
+    check_first: Mapped[list] = mapped_column(JSON, default=list)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    citations: Mapped[list] = mapped_column(JSON, default=list)
+    llm_available: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, index=True
+    )
