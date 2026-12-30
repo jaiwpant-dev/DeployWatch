@@ -10,8 +10,9 @@ Rules that must not drift:
 - Latency is a median/p95 band, never a raw line. Buckets with no usable
   samples stay null — a gap is a gap, never interpolated.
 - Cold-start checks are excluded from the band and returned as marks.
-- Smoke checks (recorded against a deployment) do not enter the band;
-  the regular checker is the latency evidence.
+- Smoke checks (explicit ``is_smoke`` marker) do not enter the band;
+  the regular checker is the latency evidence. ``deployment_id`` is
+  stamped on ordinary checks too and must not be used for this.
 - A deployment is green only on smoke pass and definite red only on
   smoke failure. An incident that follows a deployment marks it
   "suspected" — suspicion, never blame.
@@ -74,8 +75,13 @@ def project_timeline(
                     Check.monitor_id.in_(monitor_ids),
                     Check.checked_at >= window_start,
                     Check.checked_at <= window_end,
-                    # Smoke evidence belongs to its deployment, not the band.
-                    Check.deployment_id.is_(None),
+                    # Smoke evidence belongs to its deployment, not the
+                    # band. Filter on the explicit marker: the regular
+                    # checker also stamps deployment_id (latest
+                    # deployment) on ordinary checks, so filtering on
+                    # deployment_id emptied the band after the first
+                    # deployment.
+                    Check.is_smoke.is_(False),
                 )
                 .order_by(Check.checked_at.asc())
             ).all()
