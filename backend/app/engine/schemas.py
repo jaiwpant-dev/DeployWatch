@@ -75,6 +75,9 @@ class FlowGroup(BaseModel):
 
 class RepositoryMapResponse(BaseModel):
     repository_id: str = Field(min_length=1)
+    # Exact commit the held snapshot describes; null when unresolved
+    # (snapshot age unknown). Additive: older clients ignore it.
+    imported_commit_sha: str | None = None
     summary: RepositoryMapSummary
     structure: list[RepositoryMapNode]
     # Flowchart dependency map. Optional so older clients keep working.

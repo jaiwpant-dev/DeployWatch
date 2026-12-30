@@ -90,10 +90,61 @@ def _project_snapshot_source(repository_id: str):
         db.close()
 
 
+# One heal/backfill attempt per repository per process, so a public
+# GET can never turn into repeated downloads or DB writes.
+_heal_attempted: set[str] = set()
+_backfilled: set[str] = set()
+
+
+def _heal_null_sha(repository_id: str, settings) -> None:
+    """Self-heal a held snapshot whose exact commit SHA is unknown.
+
+    Snapshots imported before SHA resolution existed sit on disk with
+    ``imported_commit_sha=null`` in metadata and on the Project row.
+    The importer's ensure_snapshot already re-imports the exact
+    resolved commit in that state, but this route used to return the
+    existing snapshot without ever calling it, so the SHA stayed null
+    (and investigation confidence stayed capped) until a developer ran
+    the access-key refresh. Heal once per process; on any failure the
+    existing snapshot is still served honestly with a null SHA.
+    """
+    if repository_id in _heal_attempted:
+        return
+    _heal_attempted.add(repository_id)
+    metadata = read_metadata(settings.storage_dir, repository_id) or {}
+    if metadata.get("github_owner") and metadata.get("github_repo"):
+        owner = str(metadata["github_owner"])
+        repo = str(metadata["github_repo"])
+    else:
+        source = _project_snapshot_source(repository_id)
+        if source is None:
+            return
+        owner, repo, _sha = source
+    try:
+        result = GitHubEngineImporter(settings).ensure_snapshot(
+            owner, repo, None, repository_id=repository_id
+        )
+    except Exception:  # noqa: BLE001 - serve held snapshot on failure
+        return
+    if result.imported_commit_sha:
+        _backfill_project_sha(repository_id, result.imported_commit_sha)
+        _backfilled.add(repository_id)
+
+
 def _ensure_snapshot(repository_id: str):
     """Snapshot root, re-importing on demand if storage was wiped."""
     settings = get_engine_settings()
     if snapshot_exists(settings.storage_dir, repository_id):
+        metadata = read_metadata(settings.storage_dir, repository_id) or {}
+        sha = metadata.get("imported_commit_sha")
+        if sha:
+            # Snapshot knows its commit; make sure the durable Project
+            # row does too (it may predate SHA backfill).
+            if repository_id not in _backfilled:
+                _backfill_project_sha(repository_id, str(sha))
+                _backfilled.add(repository_id)
+        else:
+            _heal_null_sha(repository_id, settings)
         return repository_path(settings.storage_dir, repository_id)
     metadata = read_metadata(settings.storage_dir, repository_id)
     if metadata:
@@ -132,7 +183,14 @@ def get_repository_map(repository_id: str) -> RepositoryMapResponse:
     root = _ensure_snapshot(repository_id)
     file_paths = [str(item["path"]) for item in list_repository_files(root)]
     contents = read_map_contents(root, file_paths)
-    return build_repository_map(repository_id, file_paths, contents)
+    response = build_repository_map(repository_id, file_paths, contents)
+    # Surface which exact commit this map describes (null = unresolved,
+    # snapshot may be stale) instead of hiding snapshot age.
+    settings = get_engine_settings()
+    metadata = read_metadata(settings.storage_dir, repository_id) or {}
+    sha = metadata.get("imported_commit_sha")
+    response.imported_commit_sha = str(sha) if sha else None
+    return response
 
 
 @router.post("/repositories/{repository_id}/refresh")
