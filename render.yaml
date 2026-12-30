@@ -1,0 +1,50 @@
+# DeployWatch backend on Render (free tier).
+# Blueprint: Render Dashboard -> New -> Blueprint -> select this repo.
+# Secret values are entered in the Render dashboard only (sync: false
+# prompts for them at creation); never commit real values here.
+# Full runbook: docs/DEPLOYMENT.md
+services:
+  - type: web
+    name: deploywatch-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # $PORT is injected by Render; bind all interfaces, no reload/debug.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # Supabase Postgres connection string (secret).
+      - key: DATABASE_URL
+        sync: false
+      # Write access key for X-Access-Key (secret, required in production).
+      - key: DEPLOYWATCH_ACCESS_KEY
+        sync: false
+      # Shared secret for POST /internal/run-due-checks (secret). The same
+      # value goes into GitHub Actions secrets as DEPLOYWATCH_CRON_SECRET.
+      - key: DEPLOYWATCH_CRON_SECRET
+        sync: false
+      # HMAC secret for POST /webhooks/github (secret, required deployed).
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      # Canonical CORS name: comma-separated dashboard origins, e.g.
+      # https://deploywatch.vercel.app (not a secret).
+      - key: DEPLOYWATCH_CORS_ORIGINS
+        sync: false
+      # Optional tuning; code defaults apply when unset (see .env.example).
+      - key: DEPLOYWATCH_CHECK_TIMEOUT_SECONDS
+        value: "75"
+      # Engine module (lands with the engine wiring): snapshot storage dir.
+      # Free-tier disk is ephemeral; snapshots re-import from the stored
+      # commit SHA after a wipe. Optional.
+      - key: ENGINE_STORAGE_DIR
+        sync: false
+      # Optional GitHub API token for repository import/compare (secret).
+      - key: GITHUB_TOKEN
+        sync: false
+      # Optional LLM provider key for investigation explanations (secret).
+      - key: LLM_API_KEY
+        sync: false
