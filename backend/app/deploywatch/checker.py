@@ -23,6 +23,8 @@ project's latest deployment if it landed within the documented window
 
 from __future__ import annotations
 
+import logging
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -38,6 +40,14 @@ from app.deploywatch.schemas import iso
 MAX_REDIRECTS = 3
 MAX_BODY_BYTES = 256 * 1024
 FAILURE_THRESHOLD = 2
+logger = logging.getLogger(__name__)
+# One checker run at a time per process: overlapping cron + manual runs
+# would double-check monitors and race incident counters.
+_run_lock = threading.Lock()
+# Stop starting new checks after this budget; monitors not reached stay
+# due and are picked up by the next run. Keeps one trigger call bounded
+# well inside the workflow curl timeout even with sleeping targets.
+RUN_BUDGET_SECONDS = 240.0
 SUCCESS_THRESHOLD = 2
 
 
@@ -195,27 +205,46 @@ def run_due_checks(
     """Run every due monitor once, sequentially (MVP: no concurrency).
 
     Idempotent: a second immediate run finds nothing due and checks zero
-    monitors. Sequential means total duration adds up: several sleeping
-    monitors can each take tens of seconds to wake, so one run can take
-    minutes. That is accepted for the MVP; revisit (concurrency and the
-    cron caller's own timeout) before monitor counts grow.
+    monitors. Overlapping runs are skipped via a process lock, and a
+    time budget stops starting new checks so one trigger call stays
+    bounded; unreached monitors remain due for the next run.
     """
-    moment = now or datetime.now(UTC)
-    cutoff = moment - timedelta(seconds=settings.checker_interval_seconds)
-    monitors = db.scalars(select(Monitor)).all()
-    due = []
-    for monitor in monitors:
-        last = monitor.last_checked_at
-        if last is None:
-            due.append(monitor)
-            continue
-        if last.tzinfo is None:
-            last = last.replace(tzinfo=UTC)
-        if last <= cutoff:
-            due.append(monitor)
-    opened = closed = 0
-    for monitor in due:
-        _, did_open, did_close = run_monitor_check(db, monitor, client=client, now=moment)
-        opened += int(did_open)
-        closed += int(did_close)
-    return {"checked": len(due), "opened_incidents": opened, "closed_incidents": closed}
+    if not _run_lock.acquire(blocking=False):
+        logger.info("checker run skipped: another run is in progress")
+        return {"checked": 0, "opened_incidents": 0, "closed_incidents": 0}
+    try:
+        moment = now or datetime.now(UTC)
+        cutoff = moment - timedelta(seconds=settings.checker_interval_seconds)
+        monitors = db.scalars(select(Monitor)).all()
+        due = []
+        for monitor in monitors:
+            last = monitor.last_checked_at
+            if last is None:
+                due.append(monitor)
+                continue
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=UTC)
+            if last <= cutoff:
+                due.append(monitor)
+        opened = closed = checked = 0
+        started = time.monotonic()
+        for monitor in due:
+            if checked and time.monotonic() - started > RUN_BUDGET_SECONDS:
+                logger.info(
+                    "checker budget reached: %d of %d due monitors deferred",
+                    len(due) - checked, len(due),
+                )
+                break
+            _, did_open, did_close = run_monitor_check(
+                db, monitor, client=client, now=moment
+            )
+            checked += 1
+            opened += int(did_open)
+            closed += int(did_close)
+        return {
+            "checked": checked,
+            "opened_incidents": opened,
+            "closed_incidents": closed,
+        }
+    finally:
+        _run_lock.release()
