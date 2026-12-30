@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { accessKey, api, saveAccessKey } from "./api.js";
 import EngineMapPage from "./EngineMapPage.jsx";
+import DeploymentChart from "./DeploymentChart.jsx";
 
-// DeployWatch shell (Phase 1): dashboard (project list, health,
-// monitors, incidents, deployments timeline with smoke status) plus the
-// Code map view (CodeSense engine flowchart). The deployment chart
-// overlay and investigation view arrive in later phases; nothing here
-// is a placeholder button.
+// DeployWatch shell: dashboard (project list, health, deployment
+// timeline chart above the deployments list, monitors, incidents) plus
+// the Code map view (CodeSense engine flowchart). The investigation
+// view arrives in Phase 3; nothing here is a placeholder button.
 
 function fmtTime(value) {
   if (!value) return "—";
@@ -190,6 +190,8 @@ function Dashboard() {
                 <strong>{shortSha(detail.latest_deployment?.commit_sha)}</strong>
                 <small>{fmtTime(detail.latest_deployment?.deployed_at)}</small></div>
             </section>
+
+            <DeploymentChart projectId={detail.id} />
 
             <section className="card">
               <h3>Monitors</h3>
