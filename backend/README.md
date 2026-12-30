@@ -150,3 +150,20 @@ ruff check .
   governs monitor state.
 - CORS origins for the dashboard come from `DEPLOYWATCH_CORS_ORIGINS`
   (comma-separated; default local Vite origins). Never `*`.
+
+## Deployment timeline (chart data)
+
+- `GET /projects/{id}/timeline?range=24h|7d` is an additive read for
+  the deployment chart; it changes no frozen contract shape. It returns
+  deployments in the window (smoke status, `previous_sha`,
+  `compare_range`, `changed_files: null` until the engine wiring
+  computes them — null means unknown, not empty), incidents overlapping
+  the window with `suspected_deployment_id` and a `"suspected"` label,
+  and latency buckets (24h → hourly, 7d → 6-hourly). Each bucket carries
+  median/p95 over successful non-cold-start checker samples; cold starts
+  are excluded and returned as `cold_start_marks`, smoke checks never
+  enter the band, and buckets with no usable samples keep null
+  median/p95 — gaps are preserved, never interpolated. A deployment an
+  incident followed is flagged `suspected` with the incident ids:
+  suspicion, never blame. Green is smoke pass only; definite red is
+  smoke failure only.
