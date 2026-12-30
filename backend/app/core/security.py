@@ -1,11 +1,12 @@
 """MVP write access key and checker cron secret.
 
-Write endpoints require the X-Access-Key header when an access key is
-configured (DEPLOYWATCH_ACCESS_KEY), unless public demo mode is on
-(DEPLOYWATCH_PUBLIC_ACCESS=true), in which case writes are open to
-everyone and the dashboard shows no key panel. Public mode is a
-deliberate, reversible deployment choice; unset access key without
-public mode is intended for local development only. The internal checker endpoint is stricter: it is
+Reads are public. Write endpoints always require the X-Access-Key
+header when an access key is configured (DEPLOYWATCH_ACCESS_KEY);
+public demo mode (DEPLOYWATCH_PUBLIC_ACCESS=true) only makes reads
+public and never opens writes or deletion. If public mode is on but
+no access key is configured, writes are disabled (503) rather than
+open to everyone. Unset access key without public mode is local
+development only. The internal checker endpoint is stricter: it is
 disabled (503) until DEPLOYWATCH_CRON_SECRET is configured.
 """
 
@@ -22,10 +23,14 @@ from app.core.errors import ApiError
 def require_access_key(
     x_access_key: str | None = Header(default=None, alias="X-Access-Key"),
 ) -> None:
-    if settings.public_access:
-        return
     expected = settings.access_key
     if expected is None:
+        if settings.public_access:
+            raise ApiError(
+                503,
+                "write_access_not_configured",
+                "Writes are disabled until DEPLOYWATCH_ACCESS_KEY is set.",
+            )
         return
     if x_access_key is None or not secrets.compare_digest(x_access_key, expected):
         raise ApiError(401, "unauthorized", "A valid X-Access-Key header is required.")
