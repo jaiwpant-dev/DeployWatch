@@ -136,3 +136,51 @@ monitors once; returns `{"checked":3,"opened_incidents":0,"closed_incidents":1}`
 Not part of the public API; never exposed in the UI. The GitHub Actions
 checker cron stays manual-only until this endpoint ships in Phase 1, and
 its schedule is enabled in the same PR that adds the endpoint.
+
+## Engine (added in the engine-integration spike PR, by joint agreement)
+
+The engine module's frontend-facing endpoints. Imported code is read as
+data only and never executed. Snapshots are ephemeral on free-tier
+hosting; a map/search request for a wiped snapshot re-imports it on
+demand from the stored commit SHA before answering.
+
+`POST /engine/import` (write endpoint, `X-Access-Key` when configured)
+
+```json
+// request
+{"github_url":"https://github.com/owner/repo","ref":"main|null"}
+// 201 response
+{"repository_id":"uuid","github_owner":"owner","github_repo":"repo",
+ "imported_commit_sha":"abc123...|null","file_count":42,"total_bytes":123456}
+```
+
+Import is synchronous and can take tens of seconds for a large
+repository. The exact commit SHA is resolved through the GitHub API
+first and that commit is downloaded, so `imported_commit_sha` names the
+snapshot actually held; it is `null` only when SHA resolution failed
+and the snapshot came from the requested ref (confidence capped at
+`medium`, as above). Failures use the error envelope:
+`422 repository_import_failed`, or `422 invalid_github_url` for a URL
+that is not a public github.com repository root (optionally
+`/tree/<branch>`).
+
+`GET /engine/repositories/{repository_id}/map` →
+`{"repository_id":"uuid","summary":{...},"structure":[...],
+"nodes":[{"id":"...","label":"...","path":"...","group":"...",
+"language":"...","kind":"frontend|backend|service|schema|test|config|external|other",
+"description":"..."}],
+"edges":[{"source":"...","target":"...","label":"...","kind":"import|api|schema|tests|deploy|external"}],
+"groups":[{"id":"...","label":"...","kind":"..."}]}`
+
+The flowchart dependency map: one node per file (aggregated past a
+cap), edges from resolved imports and frontend API calls. The
+deployment chart highlights a deployment's changed files on this map.
+Unknown repository → `404 repository_not_found`.
+
+`GET /engine/repositories/{repository_id}/search?q=...&context_lines=0` →
+`{"repository_id":"uuid","query":"...","matches":[{"path":"...",
+"line_number":40,"line":"..."}],"truncated":false}`
+
+Deterministic line search over the snapshot; the evidence source for
+investigation citations. `context_lines` (0–20) adds
+`context_start_line`, `context_end_line`, and `context` to each match.
