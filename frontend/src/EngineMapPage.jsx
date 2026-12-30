@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import FlowMap from "./FlowMap.jsx";
+import { getAccessKey } from "./api.js";
 
-// Code map page: import a public GitHub repository through the engine
-// endpoints and render its flowchart dependency map with real data.
+// Code map page: render the flowchart dependency map with real data.
+//
+// Reads are public: when a project is selected its repository is
+// already imported, so the map is loaded straight from
+// GET /engine/repositories/{id}/map — no access key needed.
+// Importing a *different* repository is a write (POST /engine/import)
+// and stays access-key gated; the stored key from Settings is sent
+// when present, and a 401 is explained honestly instead of surfacing
+// the raw header error.
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -10,48 +18,72 @@ export default function EngineMapPage({ project = null }) {
   // Reuse the selected project's repository instead of asking for the
   // GitHub URL again; the input stays for mapping a different repo.
   const projectUrl = project ? `https://github.com/${project.github_owner}/${project.github_repo}` : "";
-  const autoImportedFor = useRef(null);
+  const autoLoadedFor = useRef(null);
   const [githubUrl, setGithubUrl] = useState("");
   const [state, setState] = useState("idle"); // idle | importing | ready | error
   const [message, setMessage] = useState("");
   const [map, setMap] = useState(null);
   const [imported, setImported] = useState(null);
 
+  async function loadMap(repositoryId, label) {
+    const mapResponse = await fetch(
+      `${API_BASE}/engine/repositories/${repositoryId}/map`,
+    );
+    const mapBody = await mapResponse.json();
+    if (!mapResponse.ok) {
+      throw new Error(mapBody?.error?.message ?? "Map could not be built.");
+    }
+    setMap(mapBody);
+    setState("ready");
+    setMessage(
+      `${label}` +
+        (mapBody.imported_commit_sha
+          ? ` at ${mapBody.imported_commit_sha.slice(0, 7)}`
+          : " (exact commit SHA unresolved)") +
+        ` — ${mapBody.summary?.total_files ?? mapBody.nodes.length} files.`,
+    );
+  }
+
   async function handleSubmit(event, urlOverride = "") {
     event?.preventDefault();
+    const targetUrl = urlOverride || githubUrl.trim() || projectUrl;
     setState("importing");
-    setMessage("Importing repository — this can take a few seconds…");
     setMap(null);
     try {
+      // Selected project's own repo: already imported, public read.
+      if (project?.repository_id && targetUrl === projectUrl) {
+        setMessage("Loading code map…");
+        setImported({ repository_id: project.repository_id });
+        await loadMap(
+          project.repository_id,
+          `${project.github_owner}/${project.github_repo}`,
+        );
+        return;
+      }
+      setMessage("Importing repository — this can take a few seconds…");
+      const headers = { "Content-Type": "application/json" };
+      const accessKey = getAccessKey();
+      if (accessKey) headers["X-Access-Key"] = accessKey;
       const importResponse = await fetch(`${API_BASE}/engine/import`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ github_url: (urlOverride || githubUrl.trim() || projectUrl) }),
+        headers,
+        body: JSON.stringify({ github_url: targetUrl }),
       });
       const importBody = await importResponse.json();
       if (!importResponse.ok) {
+        if (importResponse.status === 401 || importResponse.status === 503) {
+          throw new Error(
+            "Importing a new repository needs the access key — add it in Settings, then try again. Maps of existing projects load without a key.",
+          );
+        }
         throw new Error(
           importBody?.error?.message ?? "Repository import failed.",
         );
       }
       setImported(importBody);
-      const mapResponse = await fetch(
-        `${API_BASE}/engine/repositories/${importBody.repository_id}/map`,
-      );
-      const mapBody = await mapResponse.json();
-      if (!mapResponse.ok) {
-        throw new Error(mapBody?.error?.message ?? "Map could not be built.");
-      }
-      setMap(mapBody);
-      setState("ready");
-      setMessage(
-        `${importBody.github_owner}/${importBody.github_repo} imported` +
-          (importBody.imported_commit_sha
-            ? ` at ${importBody.imported_commit_sha.slice(0, 7)}`
-            : " (exact commit SHA unresolved)") +
-          ` — ${importBody.file_count} files.`,
+      await loadMap(
+        importBody.repository_id,
+        `${importBody.github_owner}/${importBody.github_repo} imported`,
       );
     } catch (error) {
       setState("error");
@@ -60,8 +92,8 @@ export default function EngineMapPage({ project = null }) {
   }
 
   useEffect(() => {
-    if (projectUrl && autoImportedFor.current !== projectUrl) {
-      autoImportedFor.current = projectUrl;
+    if (projectUrl && autoLoadedFor.current !== projectUrl) {
+      autoLoadedFor.current = projectUrl;
       setGithubUrl(projectUrl);
       handleSubmit(null, projectUrl);
     }
@@ -82,7 +114,7 @@ export default function EngineMapPage({ project = null }) {
           aria-label="GitHub repository URL"
         />
         <button type="submit" disabled={state === "importing"}>
-          {state === "importing" ? "Importing…" : "Import and map"}
+          {state === "importing" ? "Loading…" : "Import and map"}
         </button>
       </form>
       {message && (
