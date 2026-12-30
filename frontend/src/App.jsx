@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { accessKey, api, saveAccessKey } from "./api.js";
+import EngineMapPage from "./EngineMapPage.jsx";
 
-// DeployWatch dashboard shell (Phase 1 slice 2): project list, health,
-// monitors, incidents, and the deployments timeline list with smoke
-// status. The deployment chart overlay and investigation view arrive in
-// later phases; nothing here is a placeholder button.
+// DeployWatch shell (Phase 1): dashboard (project list, health,
+// monitors, incidents, deployments timeline with smoke status) plus the
+// Code map view (CodeSense engine flowchart). The deployment chart
+// overlay and investigation view arrive in later phases; nothing here
+// is a placeholder button.
 
 function fmtTime(value) {
   if (!value) return "—";
@@ -23,7 +25,7 @@ function SmokeBadge({ status }) {
   return <span className={`badge badge-smoke-${status}`}>{label}</span>;
 }
 
-export default function App() {
+function Dashboard() {
   const [projects, setProjects] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -318,5 +320,41 @@ export default function App() {
         )}
       </main>
     </div>
+  );
+}
+
+export default function App() {
+  const [view, setView] = useState("dashboard");
+  return (
+    <>
+      <nav className="view-nav" aria-label="Primary">
+        <button
+          type="button"
+          className={view === "dashboard" ? "view-tab active" : "view-tab"}
+          onClick={() => setView("dashboard")}
+        >
+          Dashboard
+        </button>
+        <button
+          type="button"
+          className={view === "code-map" ? "view-tab active" : "view-tab"}
+          onClick={() => setView("code-map")}
+        >
+          Code map
+        </button>
+      </nav>
+      {view === "dashboard" ? (
+        <Dashboard />
+      ) : (
+        <main className="page">
+          <h1>Code map</h1>
+          <p className="tagline">
+            Import a public GitHub repository and see its flowchart
+            dependency map, powered by the CodeSense engine.
+          </p>
+          <EngineMapPage />
+        </main>
+      )}
+    </>
   );
 }
