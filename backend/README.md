@@ -42,8 +42,10 @@ uvicorn app.main:app --reload
 
 With no environment set, the API uses a local SQLite database
 (`deploywatch.db`) and write endpoints are open — local development only.
-Tables are created with SQLAlchemy `create_all` in this MVP slice; a
-migrations framework replaces that before the production schema evolves.
+Tables are created with SQLAlchemy `create_all` locally (new tables
+appear automatically). Production schema changes go through Alembic
+migrations — see "Migrations" below and
+[../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
 ## Configuration
 
@@ -73,6 +75,10 @@ Names only; real values live in the hosting environment (see
   without them.
 - `CORS_ORIGINS` — comma-separated frontend origins for the engine page
   (default `http://localhost:5173,http://127.0.0.1:5173`).
+- `DEPLOYWATCH_SMOKE_SWEEP_AFTER_SECONDS` /
+  `DEPLOYWATCH_SMOKE_SWEEP_BATCH_SIZE` /
+  `DEPLOYWATCH_SMOKE_CLAIM_STALE_SECONDS` — durable smoke sweep tuning
+  (defaults 60 / 5 / 600).
 - `DEPLOYWATCH_CHECK_TIMEOUT_SECONDS` — per-check HTTP timeout; default
   75. It must stay well above the 10s cold-start threshold so a sleeping
   free-tier site (30–60s wake) can still answer successfully and be
@@ -140,9 +146,19 @@ ruff check .
   `DEPLOYWATCH_SMOKE_RETRY_DELAY_SECONDS` (default 30) before declaring
   `failed`. A slow cold-start pass counts as a pass. With no monitors the
   deployment stays honestly `pending` — never a fake pass.
-- Smoke runs as an in-process background task for the MVP: if the process
-  restarts or sleeps during the delay, that smoke run is lost and the
-  deployment remains `pending` until a later durable worker/sweep. Smoke
+- Smoke starts as an in-process background task, but durably: each
+  attempt is claimed as a `smoke_attempts` row (unique deployment +
+  attempt number) before checking, and `POST /internal/run-due-checks`
+  first sweeps deployments still `pending` past
+  `DEPLOYWATCH_SMOKE_SWEEP_AFTER_SECONDS` (default 60, aligned with the
+  initial delay), oldest first, up to
+  `DEPLOYWATCH_SMOKE_SWEEP_BATCH_SIZE` (default 5) per run. A lost
+  background task therefore only delays the verdict to the next cron
+  run; the sweep resumes from the recorded attempt count, respects
+  retry spacing from the last finished attempt, and reclaims claims
+  older than `DEPLOYWATCH_SMOKE_CLAIM_STALE_SECONDS` (default 600) as
+  abandoned without consuming the attempt budget. Claims make
+  background/sweep double-runs impossible. Smoke
   checks are recorded against the deployment only: they do not open/close
   incidents, move consecutive counters, or touch monitor
   `current_state`/`last_checked_at` — a smoke failure must not show the
@@ -167,3 +183,27 @@ ruff check .
   incident followed is flagged `suspected` with the incident ids:
   suspicion, never blame. Green is smoke pass only; definite red is
   smoke failure only.
+
+## Migrations (Alembic)
+
+Production schema is managed with Alembic (`alembic.ini`, `alembic/`);
+`alembic` is pinned in `requirements.txt` because migrations run
+where the backend deploys, not only in development. The database URL
+comes from `DATABASE_URL` in the environment — never from the repo.
+
+```bash
+cd backend
+DATABASE_URL=<connection string from the hosting env> alembic upgrade head
+alembic current        # where the database stands
+alembic revision --autogenerate -m "describe the change"   # new schema change
+```
+
+Revisions: `0001_initial` captures the pre-Alembic schema exactly as
+`create_all` built it (including the `uq_deployment_project_sha`
+unique constraint); `0002_smoke_attempts` adds the durable smoke
+claim table. A database that already exists from the `create_all`
+era is stamped, not rebuilt: verify the unique constraint exists,
+then `alembic stamp 0001_initial && alembic upgrade head` (full
+runbook in [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md)). Local
+development still boots with `create_all`; tests pin that migrated
+and `create_all` schemas match.
