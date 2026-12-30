@@ -135,7 +135,7 @@ def _heal_null_sha(repository_id: str, settings) -> None:
         result = GitHubEngineImporter(settings).ensure_snapshot(
             owner, repo, None, repository_id=repository_id
         )
-    except Exception:  # noqa: BLE001 - serve held snapshot on failure
+    except Exception:  # serve held snapshot on failure
         logger.warning(
             "Null-SHA heal failed for repository %s",
             repository_id,
