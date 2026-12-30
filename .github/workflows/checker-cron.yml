@@ -1,0 +1,23 @@
+name: DeployWatch checker trigger
+# MVP: external cron because the free-tier web service sleeps.
+# Requires repository secrets: DEPLOYWATCH_API_URL, DEPLOYWATCH_CRON_SECRET.
+# GitHub cron can be delayed several minutes; the UI states checks are approximate.
+on:
+  # Schedule stays DISABLED until the /internal/run-due-checks endpoint ships
+  # (Phase 1). Enabling it earlier only produces failing runs and failure emails.
+  # Uncomment in the same PR that adds the endpoint:
+  # schedule:
+  #   - cron: "*/5 * * * *"
+  workflow_dispatch:
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run due checks
+        run: |
+          curl -fsS -X POST "$DEPLOYWATCH_API_URL/internal/run-due-checks" \
+            -H "X-Cron-Secret: $DEPLOYWATCH_CRON_SECRET" \
+            --max-time 120
+        env:
+          DEPLOYWATCH_API_URL: ${{ secrets.DEPLOYWATCH_API_URL }}
+          DEPLOYWATCH_CRON_SECRET: ${{ secrets.DEPLOYWATCH_CRON_SECRET }}
