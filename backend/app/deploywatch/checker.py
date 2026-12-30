@@ -1,15 +1,19 @@
 """Monitor checker and incident state machine.
 
 One check = one HTTP GET through the SSRF guard (re-validated on every
-redirect hop), 10s timeout, 256 KB response cap, no stored credentials
-sent to targets. A check passes when the status matches expected_status
-and the optional keyword is present in the body.
+redirect hop), a configurable timeout (default 75s via
+DEPLOYWATCH_CHECK_TIMEOUT_SECONDS), 256 KB response cap, no stored
+credentials sent to targets. A check passes when the status matches
+expected_status and the optional keyword is present in the body.
 
 Cold-start heuristic (documented): a passing check whose latency is at
 least the configured threshold (default 10s) is flagged cold_start —
-free-tier hosts waking from sleep answer slowly but successfully. Such
-checks are excluded from the latency median/p95 band. A timeout is a
-failure with error_type "timeout", distinguished from HTTP errors.
+free-tier hosts waking from sleep answer slowly but successfully. The
+timeout must stay well above that threshold (a sleeping site can take
+30-60s to wake), otherwise wakes become timeout failures, two of them
+open a false incident, and cold_start can never trigger. Such checks are
+excluded from the latency median/p95 band. A timeout is a failure with
+error_type "timeout", distinguished from HTTP errors.
 
 Incidents open after 2 consecutive failures and close after 2
 consecutive successes. On opening, suspected_deployment_id is the
@@ -164,8 +168,14 @@ def run_due_checks(
     client: httpx.Client | None = None,
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Run every due monitor once. Idempotent: a second immediate run
-    finds nothing due and checks zero monitors."""
+    """Run every due monitor once, sequentially (MVP: no concurrency).
+
+    Idempotent: a second immediate run finds nothing due and checks zero
+    monitors. Sequential means total duration adds up: several sleeping
+    monitors can each take tens of seconds to wake, so one run can take
+    minutes. That is accepted for the MVP; revisit (concurrency and the
+    cron caller's own timeout) before monitor counts grow.
+    """
     moment = now or datetime.now(UTC)
     cutoff = moment - timedelta(seconds=settings.checker_interval_seconds)
     monitors = db.scalars(select(Monitor)).all()

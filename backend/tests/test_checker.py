@@ -3,8 +3,10 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
+from app.core.config import Settings
 from app.deploywatch import checker
-from app.deploywatch.models import Deployment, Incident, Monitor, Project
+from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
+from app.deploywatch.services import project_health
 
 
 @pytest.fixture(autouse=True)
@@ -99,6 +101,45 @@ def test_old_deployment_not_suspected(db_session) -> None:
     checker.run_monitor_check(db_session, monitor, client=failing, now=now)
     incident = db_session.query(Incident).one()
     assert incident.suspected_deployment_id is None
+
+
+def test_timeout_default_exceeds_cold_start_threshold(monkeypatch) -> None:
+    monkeypatch.delenv("DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", raising=False)
+    settings = Settings.from_env()
+    assert settings.check_timeout_seconds == 75.0
+    # A sleeping site needs 30-60s to wake; the timeout must leave room
+    # for that wake to pass and be flagged cold_start, not time out.
+    assert settings.check_timeout_seconds * 1000 > settings.cold_start_threshold_ms
+    monkeypatch.setenv("DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", "90")
+    assert Settings.from_env().check_timeout_seconds == 90.0
+
+
+def test_slow_passing_check_flagged_cold_start_and_excluded(db_session, monkeypatch) -> None:
+    monitor = _project_monitor(db_session)
+    now = datetime.now(UTC)
+    for latency in (100, 200, 300, 400):
+        db_session.add(
+            Check(
+                monitor_id=monitor.id, checked_at=now - timedelta(minutes=5),
+                ok=True, status_code=200, latency_ms=latency, cold_start=False,
+            )
+        )
+    db_session.commit()
+
+    # Mocked elapsed time: the site wakes after 45s and then passes.
+    ticks = iter([1000.0, 1045.0])
+    monkeypatch.setattr(checker.time, "monotonic", lambda: next(ticks))
+    client = _client(lambda req: httpx.Response(200, text="ok"))
+    check, opened, _ = checker.run_monitor_check(db_session, monitor, client=client, now=now)
+    assert check.ok and check.latency_ms == 45_000
+    assert check.cold_start is True
+    assert not opened
+    assert monitor.current_state == "up"
+
+    project = db_session.get(Project, monitor.project_id)
+    health = project_health(db_session, project)
+    assert health["latency_median_ms"] == 250
+    assert health["latency_p95_ms"] == 400  # 45s cold start excluded
 
 
 def test_run_due_checks_idempotent(db_session) -> None:

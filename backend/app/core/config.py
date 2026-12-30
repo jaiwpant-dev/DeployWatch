@@ -9,13 +9,29 @@ import os
 from dataclasses import dataclass
 
 
+def _positive_float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str = "sqlite:///./deploywatch.db"
     access_key: str | None = None
     cron_secret: str | None = None
     checker_interval_seconds: int = 300
-    check_timeout_seconds: float = 10.0
+    # Deliberately much longer than the cold-start threshold below: a
+    # sleeping free-tier site can take 30-60s to wake and then answer
+    # successfully. A timeout at or below the threshold would turn those
+    # wakes into failures (and false incidents) and make cold_start
+    # unreachable.
+    check_timeout_seconds: float = 75.0
     cold_start_threshold_ms: int = 10_000
     suspected_deployment_window_hours: int = 24
 
@@ -29,6 +45,9 @@ class Settings:
             or os.environ.get("ACCESS_KEY")
             or None,
             cron_secret=os.environ.get("DEPLOYWATCH_CRON_SECRET") or None,
+            check_timeout_seconds=_positive_float_env(
+                "DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", cls.check_timeout_seconds
+            ),
         )
 
 

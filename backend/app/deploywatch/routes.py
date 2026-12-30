@@ -101,6 +101,10 @@ def create_project(payload: ProjectCreate, db: DbSession) -> dict:
         production_url=payload.production_url,
         imported_commit_sha=result.imported_commit_sha,
     )
+    # Pre-spike, the null importer returns no repository_id, so the model
+    # default placeholder stands and imported_commit_sha stays null. That
+    # is a placeholder state (nothing imported), not the contract's
+    # unresolved-SHA state; see engine_hook.py.
     if result.repository_id:
         project.repository_id = result.repository_id
     db.add(project)
