@@ -94,7 +94,7 @@ function layout(nodes, groups) {
         canvasH: canvasH + 16,
     };
 }
-export default function FlowMap({ nodes, edges, groups, }) {
+export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] }) {
     const [mode, setMode] = useState('both');
     const [selectedId, setSelectedId] = useState('');
     const [query, setQuery] = useState('');
