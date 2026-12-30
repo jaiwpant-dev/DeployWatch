@@ -82,6 +82,7 @@ def run_monitor_check(
     now: datetime | None = None,
     deployment_id: str | None = None,
     drive_incidents: bool = True,
+    is_smoke: bool = False,
 ) -> tuple[Check, bool, bool]:
     """Run one check; return (check, incident_opened, incident_closed).
 
@@ -123,6 +124,7 @@ def run_monitor_check(
         status_code=status_code,
         latency_ms=latency_ms,
         cold_start=cold_start,
+        is_smoke=is_smoke,
         error_type=error_type,
         deployment_id=deployment_id
         or (latest_deployment.id if latest_deployment else None),

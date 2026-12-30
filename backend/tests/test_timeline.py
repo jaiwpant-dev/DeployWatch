@@ -2,6 +2,9 @@
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
+
+from app.deploywatch import checker
 from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
 from app.deploywatch.timeline import project_timeline
 
@@ -25,7 +28,7 @@ def _seed(db):
     return project, monitor
 
 
-def _check(db, monitor, at, latency, ok=True, cold=False, deployment_id=None):
+def _check(db, monitor, at, latency, ok=True, cold=False, deployment_id=None, is_smoke=False):
     db.add(
         Check(
             monitor_id=monitor.id,
@@ -36,6 +39,7 @@ def _check(db, monitor, at, latency, ok=True, cold=False, deployment_id=None):
             cold_start=cold,
             error_type=None if ok else "http",
             deployment_id=deployment_id,
+            is_smoke=is_smoke,
         )
     )
 
@@ -73,6 +77,7 @@ def test_bucket_math_cold_exclusion_and_gap(db_session):
         start + timedelta(minutes=55),
         9999,
         deployment_id=deployment.id,
+        is_smoke=True,
     )
     db_session.commit()
 
@@ -193,3 +198,42 @@ def test_timeline_endpoint_shape_and_errors(client, project):
     assert client.get("/projects/nope/timeline").status_code == 404
     bad = client.get(f"/projects/{project['id']}/timeline?range=30d")
     assert bad.status_code == 422
+
+
+def test_regular_checker_check_stamped_with_deployment_enters_band(
+    db_session, monkeypatch
+):
+    """Regression (PR #5 review): the regular checker stamps the latest
+    deployment on ordinary checks. Filtering the band on
+    deployment_id IS NULL therefore emptied the chart after the first
+    deployment. End-to-end through the checker, not direct inserts."""
+    monkeypatch.setattr(checker, "validate_public_url", lambda url: url)
+    project, monitor = _seed(db_session)
+    deployment = _deployment(db_session, project, "e" * 40, NOW - timedelta(hours=2))
+    db_session.commit()
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text="ok"))
+    )
+
+    regular, _, _ = checker.run_monitor_check(
+        db_session, monitor, client=client, now=NOW - timedelta(minutes=30)
+    )
+    assert regular.deployment_id == deployment.id  # stamped, as in production
+    assert regular.is_smoke is False
+
+    smoke, _, _ = checker.run_monitor_check(
+        db_session,
+        monitor,
+        client=client,
+        now=NOW - timedelta(minutes=20),
+        deployment_id=deployment.id,
+        drive_incidents=False,
+        is_smoke=True,
+    )
+    assert smoke.is_smoke is True
+
+    body = project_timeline(db_session, project, "24h", now=NOW)
+    bucket = body["latency_buckets"][-1]
+    assert bucket["check_count"] == 1  # regular in, smoke out
+    assert bucket["sample_count"] == 1
+    assert bucket["median_ms"] is not None

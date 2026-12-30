@@ -50,6 +50,15 @@ appear automatically). Production schema changes go through Alembic
 migrations — see "Migrations" below and
 [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
+Demo data for a local dashboard walkthrough (one clearly-labelled
+sample project with monitors, check history, deployments, and an
+open incident). Local SQLite only — the script refuses any
+non-SQLite `DATABASE_URL`, so it cannot seed production:
+
+```bash
+python scripts/seed_demo.py            # add --reset to reseed
+```
+
 ## Configuration
 
 Names only; real values live in the hosting environment (see
@@ -204,7 +213,11 @@ alembic revision --autogenerate -m "describe the change"   # new schema change
 Revisions: `0001_initial` captures the pre-Alembic schema exactly as
 `create_all` built it (including the `uq_deployment_project_sha`
 unique constraint); `0002_smoke_attempts` adds the durable smoke
-claim table. A database that already exists from the `create_all`
+claim table; `0003_check_is_smoke` adds the explicit
+`checks.is_smoke` marker (the regular checker stamps `deployment_id`
+on ordinary checks, so it cannot identify smoke checks — migrate
+before deploying code that selects the column, as `create_all` does
+not add columns to existing tables). A database that already exists from the `create_all`
 era is stamped, not rebuilt: verify the unique constraint exists,
 then `alembic stamp 0001_initial && alembic upgrade head` (full
 runbook in [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md)). Local
