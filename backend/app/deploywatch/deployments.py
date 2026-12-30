@@ -44,7 +44,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -130,13 +130,15 @@ def create_deployment(
     return deployment, True
 
 
-def _previous_latency(db: Session, monitor_id: str, deployment_id: str) -> int | None:
+def _previous_latency(db: Session, monitor_id: str) -> int | None:
     """Latency of the monitor's latest check before this deployment's smoke."""
     return db.scalar(
         select(Check.latency_ms)
         .where(
             Check.monitor_id == monitor_id,
-            or_(Check.deployment_id.is_(None), Check.deployment_id != deployment_id),
+            # Regular-checker evidence only: deployment_id is stamped on
+            # ordinary checks too, so it cannot identify smoke checks.
+            Check.is_smoke.is_(False),
         )
         .order_by(Check.checked_at.desc())
         .limit(1)
@@ -286,7 +288,7 @@ def run_smoke_checks(
         db.refresh(deployment)
         return deployment
 
-    prev_latency = {m.id: _previous_latency(db, m.id, deployment.id) for m in monitors}
+    prev_latency = {m.id: _previous_latency(db, m.id) for m in monitors}
     if completed == 0 and delay > 0:
         sleep(delay)
 
@@ -309,6 +311,7 @@ def run_smoke_checks(
                 client=client,
                 deployment_id=deployment.id,
                 drive_incidents=False,
+                is_smoke=True,
             )
             results.append(
                 {
