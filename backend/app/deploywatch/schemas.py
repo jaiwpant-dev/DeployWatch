@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -15,17 +15,41 @@ def iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _nonblank(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    github_url: str
-    production_url: str
+    github_url: str = Field(min_length=1, max_length=500)
+    production_url: str = Field(min_length=1, max_length=500)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        return _nonblank(value)
+
+
+class ProjectUpdate(BaseModel):
+    """Partial project edit for correcting demo data (name/production URL)."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    production_url: str | None = Field(default=None, min_length=1, max_length=500)
 
 
 class MonitorCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    url: str
-    expected_status: int = 200
-    keyword: str | None = None
+    url: str = Field(min_length=1, max_length=1000)
+    expected_status: int = Field(default=200, ge=100, le=599)
+    keyword: str | None = Field(default=None, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        return _nonblank(value)
 
 
 class DeploymentCreate(BaseModel):
@@ -42,6 +66,15 @@ class DeploymentCreate(BaseModel):
         value = value.strip().lower()
         if any(ch not in "0123456789abcdef" for ch in value):
             raise ValueError("commit_sha must be a hexadecimal git SHA")
+        return value
+
+    @field_validator("deployed_at")
+    @classmethod
+    def _not_future(cls, value: datetime | None) -> datetime | None:
+        if value is not None:
+            moment = value if value.tzinfo else value.replace(tzinfo=UTC)
+            if moment > datetime.now(UTC) + timedelta(minutes=5):
+                raise ValueError("deployed_at must not be in the future")
         return value
 
     @field_validator("source")
