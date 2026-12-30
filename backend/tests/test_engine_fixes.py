@@ -1,11 +1,13 @@
 """Super-debug engine fixes: search flood, SHA backfill, refresh."""
 from __future__ import annotations
+
 import os
 import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
+
 from app.engine.config import EngineSettings
 from app.engine.errors import EngineError
 from app.engine.importer import GitHubEngineImporter
@@ -50,7 +52,8 @@ class EngineFixTests(unittest.TestCase):
         self.sha = None
         r = self.imp.import_repository("o", "repo")
         self.assertIsNone(r.imported_commit_sha)
-        self.sha = SHA2; self.zip = ZIP2
+        self.sha = SHA2
+        self.zip = ZIP2
         r2 = self.imp.ensure_snapshot(
             "o", "repo", None, repository_id=r.repository_id
         )
@@ -59,9 +62,11 @@ class EngineFixTests(unittest.TestCase):
 
     def test_refresh_replaces_stale_and_noops_when_current(self):
         r = self.imp.import_repository("o", "repo")
-        self.sha = SHA2; self.zip = ZIP2
+        self.sha = SHA2
+        self.zip = ZIP2
         r2 = self.imp.refresh_snapshot("o", "repo", r.repository_id)
-        self.assertEqual(r2.imported_commit_sha, SHA2); self.assertEqual(r2.file_count, 2)
+        self.assertEqual(r2.imported_commit_sha, SHA2)
+        self.assertEqual(r2.file_count, 2)
         d = self.downloads
         self.imp.refresh_snapshot("o", "repo", r.repository_id)
         self.assertEqual(self.downloads, d)
