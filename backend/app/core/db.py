@@ -1,9 +1,12 @@
 """Database engine and session handling.
 
-MVP uses SQLAlchemy ``create_all`` instead of a migrations framework; this
-is a deliberate Phase 1 simplification, noted here so it is replaced before
-the schema needs to evolve in production. SQLite is the local default;
-Supabase Postgres is used in production via DATABASE_URL.
+Local development boots with SQLAlchemy ``create_all`` (new tables,
+including smoke_attempts, appear automatically); production schema
+changes go through Alembic migrations (backend/alembic/, runbook in
+docs/DEPLOYMENT.md). ``create_all`` never alters existing tables, so
+it is a local convenience, not the production schema path. SQLite is
+the local default; Supabase Postgres is used in production via
+DATABASE_URL.
 """
 
 from __future__ import annotations

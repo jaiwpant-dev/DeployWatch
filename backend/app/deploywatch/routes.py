@@ -32,7 +32,11 @@ from app.core.errors import ApiError
 from app.core.security import require_access_key, require_cron_secret
 from app.core.ssrf import UnsafeUrlError, validate_public_url
 from app.deploywatch.checker import run_due_checks
-from app.deploywatch.deployments import create_deployment, smoke_in_background
+from app.deploywatch.deployments import (
+    create_deployment,
+    smoke_in_background,
+    sweep_pending_smoke,
+)
 from app.deploywatch.engine_hook import RepositoryImportError, engine_importer
 from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
 from app.deploywatch.schemas import DeploymentCreate, MonitorCreate, ProjectCreate, iso
@@ -353,4 +357,12 @@ async def github_webhook(
 
 @router.post("/internal/run-due-checks", dependencies=[Depends(require_cron_secret)])
 def internal_run_due_checks(db: DbSession) -> dict:
+    """External cron trigger: due monitor checks + durable smoke sweep.
+
+    The smoke sweep runs first so a deployment whose background task
+    was lost to a restart/sleep gets its verdict without waiting
+    behind a batch of slow due checks. The response keeps the frozen
+    contract shape exactly; sweep counts are internal for now.
+    """
+    sweep_pending_smoke(db)
     return run_due_checks(db)
