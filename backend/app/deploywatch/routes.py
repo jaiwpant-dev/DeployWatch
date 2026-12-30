@@ -1,0 +1,229 @@
+"""DeployWatch API routes (Phase 1 slice 1).
+
+Projects, monitors, checks, incidents list, and the internal checker
+trigger, following the frozen contract in docs/API-CONTRACT.md.
+Deployments/webhook/smoke endpoints arrive in slice 2.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.db import get_db
+from app.core.errors import ApiError
+from app.core.security import require_access_key, require_cron_secret
+from app.core.ssrf import UnsafeUrlError, validate_public_url
+from app.deploywatch.checker import run_due_checks
+from app.deploywatch.engine_hook import RepositoryImportError, engine_importer
+from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
+from app.deploywatch.schemas import MonitorCreate, ProjectCreate, iso
+from app.deploywatch.services import deployment_dict, project_health
+
+router = APIRouter()
+
+DbSession = Annotated[Session, Depends(get_db)]
+
+_GITHUB_PATH = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+
+def parse_github_url(url: str) -> tuple[str, str]:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com":
+        raise ApiError(
+            422, "invalid_github_url", "github_url must be an https://github.com/owner/repo URL."
+        )
+    match = _GITHUB_PATH.match(parsed.path)
+    if not match:
+        raise ApiError(
+            422, "invalid_github_url", "github_url must be an https://github.com/owner/repo URL."
+        )
+    return match.group(1), match.group(2)
+
+
+def project_dict(project: Project) -> dict:
+    return {
+        "id": project.id,
+        "name": project.name,
+        "github_owner": project.github_owner,
+        "github_repo": project.github_repo,
+        "repository_id": project.repository_id,
+        "production_url": project.production_url,
+        "imported_commit_sha": project.imported_commit_sha,
+        "created_at": iso(project.created_at),
+    }
+
+
+def monitor_dict(monitor: Monitor) -> dict:
+    return {
+        "id": monitor.id,
+        "project_id": monitor.project_id,
+        "name": monitor.name,
+        "url": monitor.url,
+        "expected_status": monitor.expected_status,
+        "keyword": monitor.keyword,
+        "current_state": monitor.current_state,
+        "last_checked_at": iso(monitor.last_checked_at),
+        "consecutive_failures": monitor.consecutive_failures,
+        "consecutive_successes": monitor.consecutive_successes,
+    }
+
+
+def _get_project(db: Session, project_id: str) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise ApiError(404, "not_found", "Project not found.")
+    return project
+
+
+@router.post("/projects", status_code=201, dependencies=[Depends(require_access_key)])
+def create_project(payload: ProjectCreate, db: DbSession) -> dict:
+    owner, repo = parse_github_url(payload.github_url)
+    production = urlparse(payload.production_url)
+    if production.scheme not in ("http", "https") or not production.hostname:
+        raise ApiError(422, "invalid_production_url", "production_url must be http(s).")
+    try:
+        result = engine_importer.import_repository(owner, repo)
+    except RepositoryImportError as exc:
+        raise ApiError(
+            422, "repository_import_failed", str(exc) or "Repository import failed."
+        ) from exc
+    project = Project(
+        name=payload.name,
+        github_owner=owner,
+        github_repo=repo,
+        production_url=payload.production_url,
+        imported_commit_sha=result.imported_commit_sha,
+    )
+    # The engine importer always returns the snapshot's repository_id;
+    # imported_commit_sha is null only in the contract's unresolved-SHA
+    # state (snapshot imported, exact SHA unknown).
+    project.repository_id = result.repository_id
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return project_dict(project)
+
+
+@router.get("/projects/{project_id}")
+def get_project(project_id: str, db: DbSession) -> dict:
+    project = _get_project(db, project_id)
+    latest = db.scalar(
+        select(Deployment)
+        .where(Deployment.project_id == project.id)
+        .order_by(Deployment.deployed_at.desc())
+        .limit(1)
+    )
+    body = project_dict(project)
+    body["health"] = project_health(db, project)
+    body["latest_deployment"] = deployment_dict(latest) if latest else None
+    return body
+
+
+@router.post(
+    "/projects/{project_id}/monitors",
+    status_code=201,
+    dependencies=[Depends(require_access_key)],
+)
+def create_monitor(
+    project_id: str, payload: MonitorCreate, db: DbSession
+) -> dict:
+    project = _get_project(db, project_id)
+    try:
+        validate_public_url(payload.url)
+    except UnsafeUrlError as exc:
+        raise ApiError(422, "unsafe_url", str(exc)) from exc
+    monitor = Monitor(
+        project_id=project.id,
+        name=payload.name,
+        url=payload.url,
+        expected_status=payload.expected_status,
+        keyword=payload.keyword,
+    )
+    db.add(monitor)
+    db.commit()
+    db.refresh(monitor)
+    return monitor_dict(monitor)
+
+
+@router.get("/projects/{project_id}/monitors")
+def list_monitors(project_id: str, db: DbSession) -> dict:
+    project = _get_project(db, project_id)
+    monitors = db.scalars(
+        select(Monitor).where(Monitor.project_id == project.id).order_by(Monitor.created_at)
+    ).all()
+    return {"monitors": [monitor_dict(m) for m in monitors]}
+
+
+@router.get("/monitors/{monitor_id}/checks")
+def list_checks(
+    monitor_id: str,
+    db: DbSession,
+    range_: str = Query(default="24h", alias="range", pattern="^(24h|7d)$"),
+) -> dict:
+    monitor = db.get(Monitor, monitor_id)
+    if monitor is None:
+        raise ApiError(404, "not_found", "Monitor not found.")
+    hours = 24 if range_ == "24h" else 24 * 7
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    checks = db.scalars(
+        select(Check)
+        .where(Check.monitor_id == monitor.id, Check.checked_at >= since)
+        .order_by(Check.checked_at.asc())  # newest last, gaps preserved
+    ).all()
+    return {
+        "checks": [
+            {
+                "checked_at": iso(c.checked_at),
+                "ok": c.ok,
+                "status_code": c.status_code,
+                "latency_ms": c.latency_ms,
+                "cold_start": c.cold_start,
+                "error_type": c.error_type,
+                "deployment_id": c.deployment_id,
+            }
+            for c in checks
+        ]
+    }
+
+
+@router.get("/projects/{project_id}/incidents")
+def list_incidents(project_id: str, db: DbSession) -> dict:
+    project = _get_project(db, project_id)
+    monitor_ids = db.scalars(
+        select(Monitor.id).where(Monitor.project_id == project.id)
+    ).all()
+    incidents: list[Incident] = []
+    if monitor_ids:
+        incidents = list(
+            db.scalars(
+                select(Incident)
+                .where(Incident.monitor_id.in_(monitor_ids))
+                .order_by(Incident.closed_at.is_not(None), Incident.opened_at.desc())
+            ).all()
+        )
+    return {
+        "incidents": [
+            {
+                "id": i.id,
+                "monitor_id": i.monitor_id,
+                "opened_at": iso(i.opened_at),
+                "closed_at": iso(i.closed_at),
+                "suspected_deployment_id": i.suspected_deployment_id,
+                "opening_check": i.opening_check,
+                "closing_check": i.closing_check,
+            }
+            for i in incidents
+        ]
+    }
+
+
+@router.post("/internal/run-due-checks", dependencies=[Depends(require_cron_secret)])
+def internal_run_due_checks(db: DbSession) -> dict:
+    return run_due_checks(db)

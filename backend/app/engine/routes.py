@@ -46,21 +46,56 @@ def _require_access_key(x_access_key: str | None) -> None:
         raise EngineError("A valid X-Access-Key header is required.", status_code=401)
 
 
+def _project_snapshot_source(repository_id: str):
+    """(owner, repo, sha) from the durable Project row, or None.
+
+    A full ephemeral wipe takes the snapshot and its metadata sidecar;
+    the Project row in Postgres survives, so it is the fallback source
+    for re-import. Imported lazily to keep the engine module free of a
+    hard dependency on DeployWatch models at import time.
+    """
+    try:
+        from sqlalchemy import select
+
+        from app.core.db import SessionLocal
+        from app.deploywatch.models import Project
+    except Exception:  # noqa: BLE001 - DB fallback is best-effort
+        return None
+    db = SessionLocal()
+    try:
+        project = db.scalar(
+            select(Project).where(Project.repository_id == repository_id)
+        )
+        if project is None:
+            return None
+        return (
+            project.github_owner,
+            project.github_repo,
+            project.imported_commit_sha,
+        )
+    except Exception:  # noqa: BLE001 - DB fallback is best-effort
+        return None
+    finally:
+        db.close()
+
+
 def _ensure_snapshot(repository_id: str):
     """Snapshot root, re-importing on demand if storage was wiped."""
     settings = get_engine_settings()
     if snapshot_exists(settings.storage_dir, repository_id):
         return repository_path(settings.storage_dir, repository_id)
     metadata = read_metadata(settings.storage_dir, repository_id)
-    if not metadata:
-        raise RepositoryNotFoundError
+    if metadata:
+        owner = str(metadata["github_owner"])
+        repo = str(metadata["github_repo"])
+        sha = metadata.get("imported_commit_sha")
+    else:
+        source = _project_snapshot_source(repository_id)
+        if source is None:
+            raise RepositoryNotFoundError
+        owner, repo, sha = source
     importer = GitHubEngineImporter(settings)
-    importer.ensure_snapshot(
-        str(metadata["github_owner"]),
-        str(metadata["github_repo"]),
-        metadata.get("imported_commit_sha"),
-        repository_id=repository_id,
-    )
+    importer.ensure_snapshot(owner, repo, sha, repository_id=repository_id)
     return repository_path(settings.storage_dir, repository_id)
 
 
