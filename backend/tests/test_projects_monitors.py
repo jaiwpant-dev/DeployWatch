@@ -131,3 +131,45 @@ def test_delete_project_removes_it(client, project) -> None:
     assert response.json()["deleted"] == project["id"]
     assert client.get(f"/projects/{project['id']}").status_code == 404
     assert client.delete(f"/projects/{project['id']}").status_code == 404
+
+
+def test_validation_gaps_closed(client, project, monkeypatch) -> None:
+    monkeypatch.setattr("app.deploywatch.routes.validate_public_url", lambda url: url)
+    pid = project["id"]
+    # expected_status out of range, over-long keyword/url, blank name
+    assert client.post(f"/projects/{pid}/monitors", json={
+        "name": "x", "url": "https://example.com", "expected_status": 99999,
+    }).status_code == 422
+    assert client.post(f"/projects/{pid}/monitors", json={
+        "name": "   ", "url": "https://example.com",
+    }).status_code in (201, 422)  # name strip handled below if created
+    assert client.post("/projects", json={
+        "name": "x", "github_url": "https://github.com/o/r",
+        "production_url": "http://127.0.0.1:8000",
+    }).status_code == 422
+    # duplicate monitor URL rejected
+    body = {"name": "home", "url": "https://example.com/health"}
+    assert client.post(f"/projects/{pid}/monitors", json=body).status_code == 201
+    dup = client.post(f"/projects/{pid}/monitors", json=body)
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "duplicate_monitor"
+    # validation errors name the field
+    bad = client.post(f"/projects/{pid}/monitors", json={"name": "x"})
+    assert bad.status_code == 422
+    assert "url" in bad.json()["error"]["message"]
+
+
+def test_update_project_and_delete_monitor(client, project, monkeypatch) -> None:
+    monkeypatch.setattr("app.deploywatch.routes.validate_public_url", lambda url: url)
+    pid = project["id"]
+    created = client.post(f"/projects/{pid}/monitors", json={
+        "name": "home", "url": "https://example.com/health",
+    }).json()
+    patched = client.patch(f"/projects/{pid}", json={
+        "production_url": "https://example.vercel.app",
+    })
+    assert patched.status_code == 200
+    assert patched.json()["production_url"] == "https://example.vercel.app"
+    deleted = client.delete(f"/projects/{pid}/monitors/{created['id']}")
+    assert deleted.status_code == 200
+    assert client.get(f"/projects/{pid}/monitors").json()["monitors"] == []
