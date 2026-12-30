@@ -1,3 +1,5 @@
+import EngineMapPage from "./EngineMapPage.jsx";
+
 export default function App() {
   return (
     <main className="page">
@@ -7,9 +9,10 @@ export default function App() {
         files changed, and which modules were affected — with evidence.
       </p>
       <p className="status">
-        Phase 0: repository and environment setup. The dashboard arrives in
-        Phase 1.
+        Phase 1: DeployWatch core and the CodeSense engine spike are in
+        progress. The dashboard arrives with the core slice.
       </p>
+      <EngineMapPage />
     </main>
   );
 }

@@ -4,7 +4,7 @@ from app.core import security
 def test_create_project_parses_github_url(client, project) -> None:
     assert project["github_owner"] == "owner"
     assert project["github_repo"] == "repo"
-    assert project["imported_commit_sha"] is None  # engine hook not landed yet
+    assert project["imported_commit_sha"] == "a" * 40  # fake importer in conftest
     assert project["repository_id"]
 
 
