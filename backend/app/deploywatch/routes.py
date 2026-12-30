@@ -1,18 +1,29 @@
-"""DeployWatch API routes (Phase 1 slice 1).
+"""DeployWatch API routes (Phase 1 slices 1-2).
 
-Projects, monitors, checks, incidents list, and the internal checker
-trigger, following the frozen contract in docs/API-CONTRACT.md.
-Deployments/webhook/smoke endpoints arrive in slice 2.
+Projects, monitors, checks, incidents, deployments with smoke checks,
+the GitHub webhook, and the internal checker trigger, following the
+frozen contract in docs/API-CONTRACT.md. GET /projects (list) is an
+additive read the dashboard needs; it changes no frozen shape.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Header,
+    Query,
+    Request,
+    Response,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,12 +32,18 @@ from app.core.errors import ApiError
 from app.core.security import require_access_key, require_cron_secret
 from app.core.ssrf import UnsafeUrlError, validate_public_url
 from app.deploywatch.checker import run_due_checks
+from app.deploywatch.deployments import create_deployment, smoke_in_background
 from app.deploywatch.engine_hook import RepositoryImportError, engine_importer
 from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
-from app.deploywatch.schemas import MonitorCreate, ProjectCreate, iso
+from app.deploywatch.schemas import DeploymentCreate, MonitorCreate, ProjectCreate, iso
 from app.deploywatch.services import deployment_dict, project_health
+from app.deploywatch.webhooks import process_webhook, verify_signature
 
 router = APIRouter()
+
+
+def _schedule_smoke(background: BackgroundTasks, deployment_id: str) -> None:
+    background.add_task(smoke_in_background, deployment_id)
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -101,14 +118,27 @@ def create_project(payload: ProjectCreate, db: DbSession) -> dict:
         production_url=payload.production_url,
         imported_commit_sha=result.imported_commit_sha,
     )
-    # The engine importer always returns the snapshot's repository_id;
+    # The wired engine importer returns the snapshot's repository_id;
     # imported_commit_sha is null only in the contract's unresolved-SHA
-    # state (snapshot imported, exact SHA unknown).
-    project.repository_id = result.repository_id
+    # state (snapshot imported, exact SHA unknown). The conditional keeps
+    # the model default if an importer ever returns no id.
+    if result.repository_id:
+        project.repository_id = result.repository_id
     db.add(project)
     db.commit()
     db.refresh(project)
     return project_dict(project)
+
+
+@router.get("/projects")
+def list_projects(db: DbSession) -> dict:
+    projects = db.scalars(select(Project).order_by(Project.created_at)).all()
+    items = []
+    for project in projects:
+        body = project_dict(project)
+        body["health"] = project_health(db, project)
+        items.append(body)
+    return {"projects": items}
 
 
 @router.get("/projects/{project_id}")
@@ -117,7 +147,7 @@ def get_project(project_id: str, db: DbSession) -> dict:
     latest = db.scalar(
         select(Deployment)
         .where(Deployment.project_id == project.id)
-        .order_by(Deployment.deployed_at.desc())
+        .order_by(Deployment.created_at.desc(), Deployment.id.desc())
         .limit(1)
     )
     body = project_dict(project)
@@ -222,6 +252,86 @@ def list_incidents(project_id: str, db: DbSession) -> dict:
             for i in incidents
         ]
     }
+
+
+@router.post(
+    "/projects/{project_id}/deployments",
+    status_code=201,
+    dependencies=[Depends(require_access_key)],
+)
+def record_deployment(
+    project_id: str,
+    payload: DeploymentCreate,
+    background: BackgroundTasks,
+    response: Response,
+    db: DbSession,
+) -> dict:
+    """Record a deployment, deduplicated on project + commit_sha.
+
+    Re-recording the same SHA returns the existing deployment with 200
+    and schedules no second smoke run; a new deployment returns 201.
+    """
+    project = _get_project(db, project_id)
+    deployed_at = payload.deployed_at
+    if deployed_at is not None and deployed_at.tzinfo is None:
+        deployed_at = deployed_at.replace(tzinfo=UTC)
+    deployment, created = create_deployment(
+        db,
+        project,
+        commit_sha=payload.commit_sha,
+        source=payload.source,
+        branch=payload.branch,
+        note=payload.note,
+        message=payload.message,
+        deployed_at=deployed_at,
+    )
+    if created:
+        _schedule_smoke(background, deployment.id)
+    else:
+        response.status_code = 200
+    return deployment_dict(deployment)
+
+
+@router.get("/projects/{project_id}/deployments")
+def list_deployments(project_id: str, db: DbSession) -> dict:
+    project = _get_project(db, project_id)
+    deployments = db.scalars(
+        select(Deployment)
+        .where(Deployment.project_id == project.id)
+        .order_by(Deployment.created_at.desc(), Deployment.id.desc())
+    ).all()
+    return {"deployments": [deployment_dict(d) for d in deployments]}
+
+
+@router.post("/webhooks/github", status_code=202)
+async def github_webhook(
+    request: Request,
+    background: BackgroundTasks,
+    db: DbSession,
+    x_github_event: str | None = Header(default=None, alias="X-GitHub-Event"),
+    x_github_delivery: str | None = Header(default=None, alias="X-GitHub-Delivery"),
+    x_hub_signature_256: str | None = Header(
+        default=None, alias="X-Hub-Signature-256"
+    ),
+) -> dict:
+    raw = await request.body()
+    if not verify_signature(raw, x_hub_signature_256):
+        raise ApiError(401, "unauthorized", "Invalid webhook signature.")
+    try:
+        payload = json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        raise ApiError(422, "invalid_payload", "Webhook body must be JSON.") from exc
+    if not isinstance(payload, dict):
+        raise ApiError(422, "invalid_payload", "Webhook body must be a JSON object.")
+    deployments, duplicate = process_webhook(
+        db,
+        event=x_github_event or "unknown",
+        delivery_id=x_github_delivery or str(uuid.uuid4()),
+        payload=payload,
+    )
+    for deployment in deployments:
+        _schedule_smoke(background, deployment.id)
+    return {"received": True, "duplicate": duplicate, "deployments": len(deployments)}
 
 
 @router.post("/internal/run-due-checks", dependencies=[Depends(require_cron_secret)])

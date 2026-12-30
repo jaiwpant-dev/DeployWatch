@@ -56,10 +56,16 @@ latency line would be wrecked by 30–60s cold starts against ~300ms normal
 checks. Smoke-check failure is definite red; an incident following a
 deployment is labelled "suspected".
 
-Smoke checks run after a deployment is recorded. Before Phase 2, the team
-decides the timing rule: a push webhook does not mean the new deployment is
-live yet, so smoke checks need a delay + retry + health/version signal
-rather than firing immediately at the old version.
+Smoke checks run after a deployment is recorded, following the timing
+rule decided before Phase 2 (see DECISIONS.md): a push webhook does not
+mean the new deployment is live yet, so smoke checks wait an initial
+delay (default 60s), then run every monitor with bounded retries (3
+attempts, 30s apart) before declaring a definite smoke failure. A slow
+cold-start pass counts as a pass. In the MVP the smoke run is an
+in-process background task; a restart or sleep during the delay can
+leave a deployment smoke-pending, which a durable worker/sweep replaces
+before launch. Smoke checks are evidence against the deployment and do
+not drive the incident state machine.
 
 ## Security
 

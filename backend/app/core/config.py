@@ -9,6 +9,28 @@ import os
 from dataclasses import dataclass
 
 
+def _nonnegative_float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 def _positive_float_env(name: str, default: float) -> float:
     raw = os.environ.get(name)
     if not raw:
@@ -34,6 +56,14 @@ class Settings:
     check_timeout_seconds: float = 75.0
     cold_start_threshold_ms: int = 10_000
     suspected_deployment_window_hours: int = 24
+    github_webhook_secret: str | None = None
+    # Smoke-check timing rule (decided before Phase 2): a push webhook does
+    # not mean the new deployment is live, so wait, then retry a bounded
+    # number of times before declaring a definite smoke failure.
+    smoke_initial_delay_seconds: float = 60.0
+    smoke_retry_delay_seconds: float = 30.0
+    smoke_max_attempts: int = 3
+    cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -48,6 +78,23 @@ class Settings:
             check_timeout_seconds=_positive_float_env(
                 "DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", cls.check_timeout_seconds
             ),
+            github_webhook_secret=os.environ.get("GITHUB_WEBHOOK_SECRET") or None,
+            smoke_initial_delay_seconds=_nonnegative_float_env(
+                "DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS",
+                cls.smoke_initial_delay_seconds,
+            ),
+            smoke_retry_delay_seconds=_nonnegative_float_env(
+                "DEPLOYWATCH_SMOKE_RETRY_DELAY_SECONDS", cls.smoke_retry_delay_seconds
+            ),
+            smoke_max_attempts=_positive_int_env(
+                "DEPLOYWATCH_SMOKE_MAX_ATTEMPTS", cls.smoke_max_attempts
+            ),
+            cors_origins=tuple(
+                origin.strip()
+                for origin in os.environ.get("DEPLOYWATCH_CORS_ORIGINS", "").split(",")
+                if origin.strip()
+            )
+            or cls.cors_origins,
         )
 
 

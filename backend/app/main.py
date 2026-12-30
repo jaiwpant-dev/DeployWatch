@@ -1,7 +1,8 @@
 """DeployWatch API entry point.
 
-Phase 1: DeployWatch core (projects, monitors, checker, incidents) plus
-the CodeSense engine module endpoints (``/engine/import``, map, search).
+Phase 1: DeployWatch core (projects, monitors, checker, incidents,
+deployments, smoke checks, GitHub webhook) plus the CodeSense engine
+module endpoints (``/engine/import``, map, search).
 Product endpoints follow docs/API-CONTRACT.md.
 """
 
@@ -15,6 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.core.config import settings
 from app.core.db import init_db
 from app.core.errors import register_error_handlers
 from app.deploywatch.routes import router as deploywatch_router
@@ -33,14 +35,20 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="DeployWatch API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="DeployWatch API", version="0.2.0", lifespan=lifespan)
 
+# Dashboard and engine page run on their own origin; origins are
+# explicit, never "*". Both env names are honoured during the
+# transition: DEPLOYWATCH_CORS_ORIGINS (core) and CORS_ORIGINS (engine).
+_cors_origins = sorted(
+    set(settings.cors_origins) | set(get_engine_settings().cors_origins)
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=list(get_engine_settings().cors_origins),
+    allow_origins=_cors_origins,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-Access-Key"],
 )
 
 # Core handlers cover ApiError, validation errors, and HTTP errors with
