@@ -17,6 +17,7 @@ export default function CleanupPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [confirmingId, setConfirmingId] = useState("");
   const hasKey = Boolean(getAccessKey());
 
   const load = useCallback(async (keepId) => {
@@ -43,7 +44,7 @@ export default function CleanupPanel() {
   }, [open]);
 
   async function selectProject(id) {
-    setError(""); setNotice("");
+    setError(""); setNotice(""); setConfirmingId("");
     try { await load(id); } catch (err) { setError(err.message); }
   }
 
@@ -52,6 +53,7 @@ export default function CleanupPanel() {
     setBusy(true); setError(""); setNotice("");
     try {
       await action();
+      setConfirmingId("");
       await load(projectId);
       setNotice(success);
     } catch (err) {
@@ -121,16 +123,32 @@ export default function CleanupPanel() {
                     <li key={m.id}>
                       <span><strong>{m.name}</strong>{" "}
                         <span className="cleanup-muted">{m.url}</span></span>
-                      <button type="button" className="cleanup-danger" disabled={busy}
-                        onClick={() => {
-                          if (!window.confirm(
-                            `Delete monitor "${m.name}" (${m.url})? Its checks and incidents are deleted too. This cannot be undone.`,
-                          )) return;
-                          run(() => api.deleteMonitor(projectId, m.id),
-                            `Monitor "${m.name}" deleted.`);
-                        }}>
-                        Delete
-                      </button>
+                      {confirmingId === m.id ? (
+                        <span className="cleanup-confirm" role="group"
+                          aria-label={`Confirm deleting monitor ${m.name}`}>
+                          <span>Delete this monitor? Its checks and incidents
+                            are deleted too. This cannot be undone.</span>
+                          <button type="button" className="cleanup-danger"
+                            disabled={busy} autoFocus
+                            onClick={() => run(
+                              () => api.deleteMonitor(projectId, m.id),
+                              `Monitor "${m.name}" deleted.`)}>
+                            {busy ? "Deleting…" : "Confirm delete"}
+                          </button>
+                          <button type="button" className="cleanup-cancel"
+                            disabled={busy}
+                            onClick={() => setConfirmingId("")}>
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button type="button" className="cleanup-danger"
+                          disabled={busy}
+                          aria-label={`Delete monitor ${m.name}`}
+                          onClick={() => { setError(""); setNotice(""); setConfirmingId(m.id); }}>
+                          Delete
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>

@@ -28,3 +28,11 @@
 .cleanup-ok{margin:0;color:#86efac}
 .cleanup-link{background:none;border:0;color:#6ee7b7;font:inherit;cursor:pointer;
   text-decoration:underline;text-underline-offset:3px;padding:0}
+.cleanup-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  color:#fca5a5;font-size:.9rem}
+.cleanup-cancel{background:#000;color:#fff;border:1px solid #333;border-radius:6px;
+  padding:.4rem .8rem;font:inherit;cursor:pointer}
+.cleanup-cancel:hover{border-color:#a3a3a3}
+.cleanup-cancel:disabled{opacity:.5;cursor:default}
+.cleanup-danger:focus-visible,.cleanup-cancel:focus-visible{
+  outline:1px solid #34d399;outline-offset:1px}
