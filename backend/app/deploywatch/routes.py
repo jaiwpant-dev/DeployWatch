@@ -157,6 +157,13 @@ def create_project(payload: ProjectCreate, db: DbSession) -> dict:
             f"Project for {owner}/{repo} already exists (id {existing.id}).",
         )
     _reject_private_host(payload.production_url)
+    production = urlparse(payload.production_url.strip())
+    if production.hostname in ("github.com", "www.github.com"):
+        raise ApiError(
+            422,
+            "invalid_production_url",
+            "production_url must be the deployed site, not the GitHub repo.",
+        )
     try:
         result = engine_importer.import_repository(owner, repo)
     except RepositoryImportError as exc:
@@ -167,7 +174,7 @@ def create_project(payload: ProjectCreate, db: DbSession) -> dict:
         name=payload.name,
         github_owner=owner,
         github_repo=repo,
-        production_url=payload.production_url,
+        production_url=payload.production_url.strip().rstrip("/"),
         imported_commit_sha=result.imported_commit_sha,
     )
     # The wired engine importer returns the snapshot's repository_id;
