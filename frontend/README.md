@@ -3,8 +3,9 @@
 React + Vite, dashboard-first. Phase 1 slice 2 dashboard shell: project
 list, project health (state, uptime, latency median/p95, open incidents),
 monitors, incidents, and the deployments timeline list with smoke status.
-The deployment chart overlay (Phase 2) and investigation view (Phase 3)
-build on this shell. Every control works against the real API; there are
+The Code map view renders the CodeSense engine flowchart for an
+imported repository. The deployment chart overlay (Phase 2) and
+investigation view (Phase 3) build on this shell. Every control works against the real API; there are
 no placeholder buttons.
 
 ## Run locally

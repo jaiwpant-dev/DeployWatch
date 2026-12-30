@@ -14,8 +14,31 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.db import Base, get_db
-from app.deploywatch import models  # noqa: F401
+from app.deploywatch import models, routes  # noqa: F401
+from app.engine.importer import ImportResult
 from app.main import app
+
+
+class _FakeEngineImporter:
+    """Deterministic importer for tests: no network, contract-shaped."""
+
+    def import_repository(self, owner, repo):
+        return ImportResult(
+            repository_id="00000000-0000-4000-8000-000000000001",
+            imported_commit_sha="a" * 40,
+            github_owner=owner,
+            github_repo=repo,
+            file_count=1,
+            total_bytes=1,
+        )
+
+    def ensure_snapshot(self, owner, repo, imported_commit_sha, repository_id=None):
+        return self.import_repository(owner, repo)
+
+
+@pytest.fixture(autouse=True)
+def fake_engine_importer(monkeypatch):
+    monkeypatch.setattr(routes, "engine_importer", _FakeEngineImporter())
 
 
 @pytest.fixture()
