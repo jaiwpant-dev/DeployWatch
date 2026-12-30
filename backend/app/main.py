@@ -46,6 +46,7 @@ app = FastAPI(
     # local development only, not on the public demo deployment.
     docs_url=None if settings.public_access else "/docs",
     redoc_url=None if settings.public_access else "/redoc",
+    openapi_url=None if settings.public_access else "/openapi.json",
 )
 
 # Dashboard and engine page run on their own origin; origins are
