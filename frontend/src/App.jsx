@@ -3,15 +3,14 @@ import { api, getAccessKey, setAccessKey } from "./api.js";
 import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
-import { perfSeries, errorSeries, mapNodes, mapEdges, archNodes, archEdges } from "./mock.js";
 
 // CodeSense x DeployWatch shell. Layout follows the approved dashboard
 // reference: slim sidebar, top search bar, welcome + KPI row and
 // performance chart on the left, Code Maps panel on the right, and
 // Recent Deployments / AI Investigation / Project Health along the
 // bottom. Real API data drives projects, monitors, deployments,
-// incidents and investigation; sample series (mock.js, labelled in
-// the UI) fill only what the backend does not expose yet.
+// incidents and investigation. No sample/mock data is rendered:
+// panels without real data show honest empty states.
 
 const NAV = [
   ["overview", "Overview", "⌂"],
@@ -31,6 +30,7 @@ function fmtTime(v) {
 function ago(v) {
   if (!v) return "—";
   const s = (Date.now() - new Date(v).getTime()) / 1000;
+  if (s < 60) return "just now";
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
@@ -49,105 +49,6 @@ function SmokeBadge({ status }) {
 
 function line(points, w, h, max) {
   return points.map((v, i) => `${(i / (points.length - 1)) * w},${h - (v / max) * h}`).join(" ");
-}
-
-function PerformanceChart() {
-  const [range, setRange] = useState("24h");
-  const data = perfSeries[range];
-  const max = 1500;
-  return (
-    <section className="card perf-card">
-      <div className="card-head">
-        <h3><span className="head-icon">▥</span> Performance Overview</h3>
-        <div className="range-tabs" role="tablist" aria-label="Time range">
-          {Object.keys(perfSeries).map((r) => (
-            <button key={r} type="button" role="tab" aria-selected={range === r}
-              className={range === r ? "range active" : "range"} onClick={() => setRange(r)}>{r}</button>
-          ))}
-        </div>
-      </div>
-      <div className="chart-legend-row">
-        <span><i className="dot dot-blue" /> Response Time</span>
-        <span><i className="dot dot-green" /> Error Rate</span>
-        <span className="muted small">sample series</span>
-      </div>
-      <div className="perf-plot">
-        <div className="perf-y"><span>1.5s</span><span>1s</span><span>500ms</span><span>0ms</span></div>
-        <svg viewBox="0 0 560 150" preserveAspectRatio="none" className="perf-svg" aria-label="Response time and error rate">
-          {[0, 50, 100, 150].map((y) => <line key={y} x1="0" x2="560" y1={y} y2={y} className="grid-line" />)}
-          <polyline points={line(errorSeries.slice(0, data.length), 560, 150, max)} className="line-green" />
-          <polyline points={line(data, 560, 150, max)} className="line-blue" />
-        </svg>
-        <div className="perf-tip"><strong>410ms</strong><span className="down">↓ 12%</span></div>
-      </div>
-      <div className="perf-x"><span>12AM</span><span>4AM</span><span>8AM</span><span>12PM</span><span>4PM</span><span>8PM</span></div>
-    </section>
-  );
-}
-
-function MapPreview({ compact = false }) {
-  const [mode, setMode] = useState("codebase");
-  const [selected, setSelected] = useState("app");
-  const [zoom, setZoom] = useState(1);
-  const nodes = mode === "codebase" ? mapNodes : archNodes;
-  const edges = mode === "codebase" ? mapEdges : archEdges;
-  const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
-  const current = byId[selected] || nodes[0];
-  return (
-    <section className="card map-card">
-      <div className="card-head">
-        <div>
-          <h3><span className="head-icon blue">⑂</span> Code Maps</h3>
-          <p className="muted small">Explore your codebase architecture</p>
-        </div>
-        <div className="map-tabs">
-          <button type="button" className={mode === "codebase" ? "map-tab active" : "map-tab"}
-            onClick={() => { setMode("codebase"); setSelected("app"); }}>Codebase Map</button>
-          <button type="button" className={mode === "architecture" ? "map-tab active" : "map-tab"}
-            onClick={() => { setMode("architecture"); setSelected("api"); }}>Architecture Map</button>
-        </div>
-      </div>
-      <div className="map-canvas">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="map-edges"
-          style={{ transform: `scale(${zoom})` }}>
-          {edges.map(([a, b]) => (
-            <line key={`${a}-${b}`} x1={byId[a].x} y1={byId[a].y} x2={byId[b].x} y2={byId[b].y} className="map-edge" />
-          ))}
-        </svg>
-        <div className="map-nodes" style={{ transform: `scale(${zoom})` }}>
-          {nodes.map((n) => (
-            <button key={n.id} type="button" onClick={() => setSelected(n.id)}
-              className={`map-node kind-${n.kind}${selected === n.id ? " selected" : ""}`}
-              style={{ left: `${n.x}%`, top: `${n.y}%` }}>
-              <strong>{n.label}</strong><span>{n.sub}</span>
-            </button>
-          ))}
-        </div>
-        <div className="map-zoom">
-          <button type="button" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(1.6, z + 0.15))}>+</button>
-          <button type="button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}>−</button>
-          <button type="button" aria-label="Fit to screen" onClick={() => setZoom(1)}>⛶</button>
-        </div>
-        <div className="map-legend">
-          <span><i className="dot dot-blue" /> Core</span>
-          <span><i className="dot dot-violet" /> Related</span>
-          <span><i className="dot dot-green" /> External</span>
-        </div>
-      </div>
-      {!compact && current && (
-        <p className="muted small map-detail"><strong>{current.label}</strong> {current.detail}</p>
-      )}
-    </section>
-  );
-}
-
-function Sparkline({ tone = "green" }) {
-  const pts = tone === "amber" ? [30, 22, 34, 26, 36, 28, 32] : [26, 18, 30, 20, 28, 16, 22];
-  return (
-    <svg viewBox="0 0 120 40" className="spark" aria-hidden="true">
-      <polyline points={line(pts, 120, 40, 44)} className={tone === "amber" ? "line-amber" : "line-green"} />
-    </svg>
-  );
 }
 
 export default function App() {
@@ -224,7 +125,7 @@ export default function App() {
     const hits = [];
     (projects || []).forEach((p) => { if (p.name.toLowerCase().includes(q)) hits.push(["Project", p.name, "projects"]); });
     deployments.forEach((d) => { if (d.commit_sha?.toLowerCase().includes(q)) hits.push(["Deployment", shortSha(d.commit_sha), "deployments"]); });
-    monitors.forEach((m) => { if (m.name.toLowerCase().includes(q)) hits.push(["Monitor", m.name, "deployments"]); });
+    monitors.forEach((m) => { if (m.name.toLowerCase().includes(q)) hits.push(["Monitor", m.name, "projects"]); });
     return hits.slice(0, 6);
   }, [query, projects, deployments, monitors]);
 
@@ -250,7 +151,7 @@ export default function App() {
 
   const monitorSection = detail && (
     <section className="card">
-      <div className="card-head"><h3>Monitors</h3><span className="muted small">{monitors.length} configured · checked every 5 minutes</span></div>
+      <div className="card-head"><h3>Monitors</h3><span className="muted small">{monitors.length} configured · last check shown per monitor</span></div>
       {monitors.length === 0 && <p className="muted">No monitors yet. Add one below — smoke checks need at least one monitor.</p>}
       <ul className="rows">
         {monitors.map((m) => (
@@ -273,10 +174,10 @@ export default function App() {
           form.reset();
         }, "Monitor added.");
       }}>
-        <input name="name" required placeholder="Monitor name" />
-        <input name="url" required placeholder="https://example.vercel.app/health" />
-        <input name="expected_status" type="number" defaultValue={200} min={100} max={599} />
-        <input name="keyword" placeholder="Keyword (optional)" />
+        <label>Monitor name<input name="name" required placeholder="Homepage" /></label>
+        <label>URL<input name="url" required type="url" placeholder="https://example.vercel.app/health" /></label>
+        <label>Expected status<input name="expected_status" type="number" defaultValue={200} min={100} max={599} /></label>
+        <label>Keyword (optional)<input name="keyword" placeholder="ok" /></label>
         <button type="submit" className="primary">Add monitor</button>
       </form>
     </section>
@@ -357,9 +258,6 @@ export default function App() {
         <div className="sidebar-foot">
           <strong>Ship. Monitor.<br />Understand.</strong>
           <span>Powered by CodeSense AI</span>
-          <svg viewBox="0 0 120 40" className="spark" aria-hidden="true">
-            <polyline points={line([30, 24, 34, 18, 28, 12, 20], 120, 40, 44)} className="line-blue" />
-          </svg>
         </div>
       </aside>
 
@@ -368,7 +266,7 @@ export default function App() {
           <div className="search-wrap">
             <span aria-hidden="true">⌕</span>
             <input id="global-search" value={query} onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search across your codebase, deployments, and logs…" aria-label="Global search" />
+              placeholder="Search projects, deployments, monitors…" aria-label="Global search" />
             <kbd>⌘K</kbd>
             {searchHits.length > 0 && (
               <ul className="search-hits">
@@ -380,9 +278,6 @@ export default function App() {
             )}
           </div>
           <div className="top-actions">
-            <select aria-label="Environment" defaultValue="Production" className="env-select">
-              <option>Production</option><option>Staging</option><option>Development</option>
-            </select>
             <button type="button" className="icon-btn" aria-label="Notifications"
               onClick={() => setView("issues")}>🔔{openIncidents.length > 0 && <i className="notif-dot" />}</button>
             <button type="button" className="icon-btn" aria-label="Toggle theme"
@@ -391,8 +286,8 @@ export default function App() {
         </header>
 
         <main className="content">
-          {error && <div className="banner banner-error">{error}</div>}
-          {notice && <div className="banner banner-ok">{notice}</div>}
+          {error && <div className="banner banner-error" role="alert">{error} <button type="button" className="link-btn" onClick={() => setError("")}>Dismiss</button></div>}
+          {notice && <div className="banner banner-ok" role="status">{notice} <button type="button" className="link-btn" onClick={() => setNotice("")}>Dismiss</button></div>}
           {loading && <p className="muted">Loading projects…</p>}
 
           {view === "overview" && (
@@ -401,7 +296,7 @@ export default function App() {
                 <div className="overview-left">
                   <div className="welcome-row">
                     <div>
-                      <h1>Welcome back{detail ? `, ${detail.name}` : ""} 👋</h1>
+                      <h1>DeployWatch overview</h1>
                       <p className="muted">{openIncidents.length > 0
                         ? `${openIncidents.length} open incident${openIncidents.length === 1 ? "" : "s"} need attention.`
                         : notCheckedYet
@@ -414,18 +309,29 @@ export default function App() {
                   </div>
                   <section className="kpi-row" aria-label="Key metrics">
                     <div className="card kpi"><span className="kpi-icon blue">&lt;/&gt;</span>
-                      <span>Services Monitored</span><strong>{monitors.length}</strong></div>
+                      <span>Monitors{detail ? ` · ${detail.name}` : ""}</span><strong>{loading || !detail ? "—" : monitors.length}</strong></div>
                     <div className="card kpi"><span className="kpi-icon blue">➤</span>
                       <span>Latest Deployment</span>
-                      <strong>{shortSha(detail?.latest_deployment?.commit_sha)} {detail?.latest_deployment && <small className="up">●</small>}</strong></div>
+                      <strong>{shortSha(detail?.latest_deployment?.commit_sha)} {detail?.latest_deployment && <small className={detail.latest_deployment.smoke_status === "failed" ? "down" : "up"}>●</small>}</strong></div>
                     <div className="card kpi"><span className="kpi-icon blue">∿</span>
                       <span>API Health</span><strong>{fmtPct(health?.uptime_24h)}{notCheckedYet && <small className="muted"> not checked yet</small>}</strong></div>
                     <div className="card kpi"><span className="kpi-icon amber">⚠</span>
-                      <span>Open Incidents</span><strong>{health?.open_incidents ?? openIncidents.length} <small className="muted">{openIncidents.length === 0 ? "All Clear" : "Investigate"}</small></strong></div>
+                      <span>Open Incidents</span><strong>{loading || !detail ? "—" : (health?.open_incidents ?? openIncidents.length)} <small className="muted">{openIncidents.length > 0 ? "Investigate" : notCheckedYet ? "Unknown" : "All clear"}</small></strong></div>
                   </section>
-                  <PerformanceChart />
+                  <section className="card perf-card">
+                    <div className="card-head"><h3>Performance</h3></div>
+                    {health?.latency_median_ms == null
+                      ? <p className="muted">No check data yet. Response-time and error-rate charts appear after the checker records real checks — no sample data is shown.</p>
+                      : <ul className="rows"><li><span>Median response (24h)</span><strong>{fmtMs(health.latency_median_ms)}</strong></li>
+                        <li><span>Uptime (24h)</span><strong>{fmtPct(health.uptime_24h)}</strong></li></ul>}
+                  </section>
                 </div>
-                <MapPreview compact />
+                <section className="card map-card">
+                  <div className="card-head"><div><h3>Code Maps</h3>
+                    <p className="muted small">Real dependency map from the imported repository.</p></div></div>
+                  <p className="muted">{detail ? `${detail.github_owner}/${detail.github_repo}` : "Select a project first."}</p>
+                  <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
+                </section>
               </div>
 
               <div className="bottom-grid">
@@ -438,8 +344,7 @@ export default function App() {
                       <li key={d.id}>
                         <span className={`deploy-dot ${d.smoke_status}`}>{d.smoke_status === "passed" ? "✓" : d.smoke_status === "failed" ? "!" : "…"}</span>
                         <div><strong>{shortSha(d.commit_sha)}</strong>
-                          <span className="muted small"> {ago(d.deployed_at)} · {d.smoke_status === "passed" ? "100% healthy" : d.smoke_status}</span></div>
-                        <Sparkline tone={d.smoke_status === "failed" ? "amber" : "green"} />
+                          <span className="muted small"> {ago(d.deployed_at)} · {d.smoke_status === "passed" ? "smoke passed" : d.smoke_status}</span></div>
                       </li>
                     ))}
                   </ul>
@@ -478,7 +383,6 @@ export default function App() {
                       <li><i className="dot dot-amber" /> Error Rate <strong>{health?.uptime_24h == null ? "—" : `${(100 - health.uptime_24h).toFixed(2)}%`}</strong></li>
                     </ul>
                   </div>
-                  <Sparkline />
                 </section>
               </div>
 
@@ -529,7 +433,6 @@ export default function App() {
           {view === "code-maps" && (
             <>
               <h1 className="page-title">Code Maps</h1>
-              <MapPreview />
               <section className="card">
                 <div className="card-head"><h3>Repository dependency map</h3>
                   <span className="muted small">Real import via the CodeSense engine</span></div>
@@ -560,7 +463,7 @@ export default function App() {
                     form.reset();
                   }, "Deployment recorded. Smoke check scheduled — refresh shortly.");
                 }}>
-                  <input name="commit_sha" required placeholder="Commit SHA" />
+                  <label>Commit SHA<input name="commit_sha" required pattern="[0-9a-fA-F]{7,40}" title="7-40 hex characters" placeholder="Commit SHA" /></label>
                   <input name="branch" placeholder="Branch (optional)" />
                   <input name="note" placeholder="Note (optional)" />
                   <button type="submit" className="primary">Record deployment</button>
