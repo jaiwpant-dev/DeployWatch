@@ -299,19 +299,83 @@ class GitHubEngineImporter:
         """
         if repository_id and snapshot_exists(self.storage_dir, repository_id):
             metadata = read_metadata(self.storage_dir, repository_id) or {}
+            known_sha = metadata.get("imported_commit_sha") or imported_commit_sha
+            if known_sha:
+                return ImportResult(
+                    repository_id=repository_id,
+                    imported_commit_sha=known_sha,
+                    github_owner=owner,
+                    github_repo=repo,
+                    file_count=int(metadata.get("file_count", 0)),
+                    total_bytes=int(metadata.get("total_bytes", 0)),
+                )
+            # SHA unknown: the held snapshot cannot be honestly labelled
+            # with a newly resolved SHA (it may predate it), so fall
+            # through and re-import the exact resolved commit instead.
+            imported_commit_sha = None
+        sha = imported_commit_sha or self._sha_resolver(
+            owner, repo, None, token=self._settings.github_token
+        )
+        contents = self._downloader(owner, repo, sha)
+        stored = store_repository_zip(
+            self.storage_dir,
+            contents,
+            filename=f"{owner}/{repo}",
+            source="github",
+            strip_common_top_level=True,
+            repository_id=repository_id,
+        )
+        result = ImportResult(
+            repository_id=str(stored["repository_id"]),
+            imported_commit_sha=sha,
+            github_owner=owner,
+            github_repo=repo,
+            file_count=int(stored["file_count"]),
+            total_bytes=int(stored["total_bytes"]),
+        )
+        write_metadata(
+            self.storage_dir,
+            result.repository_id,
+            {
+                "github_owner": owner,
+                "github_repo": repo,
+                "imported_commit_sha": sha,
+                "ref": None,
+                "file_count": result.file_count,
+                "total_bytes": result.total_bytes,
+            },
+        )
+        return result
+
+    def refresh_snapshot(
+        self, owner: str, repo: str, repository_id: str
+    ) -> ImportResult:
+        """Force re-import of the latest default-branch commit.
+
+        Used when the held snapshot is stale (new deployments merged
+        since import). Resolves the exact latest SHA first and
+        downloads that commit, replacing the snapshot under the same
+        repository_id. If the latest SHA cannot be resolved, raises
+        rather than silently keeping/labelling a stale snapshot.
+        """
+        sha = self._sha_resolver(owner, repo, None, token=self._settings.github_token)
+        if not sha:
+            raise RepositoryImportError(
+                message="Could not resolve latest commit SHA for refresh."
+            )
+        metadata = read_metadata(self.storage_dir, repository_id) or {}
+        if (
+            snapshot_exists(self.storage_dir, repository_id)
+            and metadata.get("imported_commit_sha") == sha
+        ):
             return ImportResult(
                 repository_id=repository_id,
-                imported_commit_sha=metadata.get(
-                    "imported_commit_sha", imported_commit_sha
-                ),
+                imported_commit_sha=sha,
                 github_owner=owner,
                 github_repo=repo,
                 file_count=int(metadata.get("file_count", 0)),
                 total_bytes=int(metadata.get("total_bytes", 0)),
             )
-        sha = imported_commit_sha or self._sha_resolver(
-            owner, repo, None, token=self._settings.github_token
-        )
         contents = self._downloader(owner, repo, sha)
         stored = store_repository_zip(
             self.storage_dir,
