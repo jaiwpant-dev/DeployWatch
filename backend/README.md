@@ -27,6 +27,9 @@ Module layout under `app/`:
   `GET /engine/repositories/{id}/search`. Imported code is read as
   data only and never executed.
 - `investigation/` — failure correlation and grounded explanation.
+  Until the service is wired in, `investigation/routes.py` answers the
+  contract paths with an honest `501 investigation_not_available`
+  (unknown incident: 404); no evidence is fabricated.
 - `core/` — configuration, database session, error envelope, access key,
   SSRF guard.
 

@@ -23,7 +23,13 @@ async function request(path, options = {}) {
   }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(body?.error?.message || `Request failed (${response.status}).`);
+    // Keep status + contract error code on the error so callers can
+    // tell honest states apart (e.g. 501 investigation_not_available
+    // vs 404 no investigation yet) without parsing the message.
+    const error = new Error(body?.error?.message || `Request failed (${response.status}).`);
+    error.status = response.status;
+    error.code = body?.error?.code || null;
+    throw error;
   }
   return body;
 }
@@ -42,4 +48,10 @@ export const api = {
   getTimeline: (id, range) => request(`/projects/${id}/timeline?range=${range}`),
   recordDeployment: (id, payload) =>
     request(`/projects/${id}/deployments`, { method: "POST", body: JSON.stringify(payload) }),
+  // Investigation (frozen contract): GET latest or 404 when none has
+  // run yet; POST runs correlation and returns 201. Until the service
+  // is wired in both answer 501 investigation_not_available.
+  getInvestigation: (incidentId) => request(`/incidents/${incidentId}/investigation`),
+  runInvestigation: (incidentId) =>
+    request(`/incidents/${incidentId}/investigate`, { method: "POST" }),
 };
