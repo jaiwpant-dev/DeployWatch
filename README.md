@@ -69,8 +69,9 @@ Honest status, no placeholders dressed up as features:
 
 **Not in the MVP**
 
-- User accounts / multi-user auth (a single write access key guards
-  writes), private repositories, Slack/email alerts, auto-fix or
+- User accounts / multi-user auth (the deployed demo runs in public
+  access mode; a single write access key guards writes when public
+  mode is off), private repositories, Slack/email alerts, auto-fix or
   pull-request generation, multi-repository projects.
 
 ## Architecture
@@ -139,9 +140,8 @@ npm run dev                      # http://localhost:5173
 
 The dashboard talks to `http://localhost:8000` by default; set
 `VITE_API_BASE_URL` (see `frontend/.env.example`) to point elsewhere.
-If the API has a write access key configured, enter it in the
-dashboard's access-key panel; it is stored in browser local storage
-and sent only on writes.
+The dashboard has no access-key panel: the deployed demo runs with
+`DEPLOYWATCH_PUBLIC_ACCESS=true`, so writes are open to everyone.
 
 Tests and lint:
 

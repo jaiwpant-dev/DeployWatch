@@ -175,3 +175,12 @@ One dated line per decision. Newest first.
   only evidence paths; no key, provider failure, or invalid citation
   falls back to `llm_available: false` with deterministic evidence
   intact. Suspected remains suspicion, never blame.
+
+- 2026-12-30 — Public access mode (hh decision): the deployed demo is
+  open to everyone. `DEPLOYWATCH_PUBLIC_ACCESS=true` (set in
+  render.yaml) makes write endpoints skip the access-key check and
+  the dashboard's access-key panel is removed. Honest risk: anyone
+  can create projects/monitors/deployments and run investigations in
+  this mode. Reversible: set the env var to `false` and the existing
+  `DEPLOYWATCH_ACCESS_KEY` guard applies again (default in code is
+  `false`). Cron secret and webhook HMAC are unaffected.

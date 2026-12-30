@@ -20,7 +20,13 @@ services:
       # Supabase Postgres connection string (secret).
       - key: DATABASE_URL
         sync: false
-      # Write access key for X-Access-Key (secret, required in production).
+      # Public demo mode: writes are open to everyone and the dashboard
+      # shows no access-key panel. Set to "false" (and keep
+      # DEPLOYWATCH_ACCESS_KEY set) to restore the write key guard.
+      - key: DEPLOYWATCH_PUBLIC_ACCESS
+        value: "true"
+      # Write access key for X-Access-Key (secret; only enforced when
+      # DEPLOYWATCH_PUBLIC_ACCESS is not true).
       - key: DEPLOYWATCH_ACCESS_KEY
         sync: false
       # Shared secret for POST /internal/run-due-checks (secret). The same

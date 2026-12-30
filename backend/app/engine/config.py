@@ -22,6 +22,7 @@ class EngineSettings:
     storage_dir: Path = _BACKEND_DIR / "data" / "imports"
     github_token: str | None = None
     access_key: str | None = None
+    public_access: bool = False
     llm_api_key: str | None = None
     llm_model: str | None = None
     llm_base_url: str | None = None
@@ -44,6 +45,10 @@ def get_engine_settings() -> EngineSettings:
         storage_dir=Path(storage) if storage else EngineSettings.storage_dir,
         github_token=os.environ.get("GITHUB_TOKEN") or None,
         access_key=os.environ.get("DEPLOYWATCH_ACCESS_KEY") or None,
+        public_access=os.environ.get("DEPLOYWATCH_PUBLIC_ACCESS", "")
+        .strip()
+        .lower()
+        in {"1", "true", "yes", "on"},
         llm_api_key=os.environ.get("LLM_API_KEY") or None,
         llm_model=os.environ.get("LLM_MODEL") or None,
         llm_base_url=os.environ.get("LLM_BASE_URL") or None,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accessKey, api, saveAccessKey } from "./api.js";
+import { api } from "./api.js";
 import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
@@ -41,7 +41,6 @@ function Dashboard() {
   const [selectedIncidentId, setSelectedIncidentId] = useState(null);
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
-  const [keyInput, setKeyInput] = useState(accessKey());
   const [notice, setNotice] = useState("");
 
   const loadProjects = useCallback(async (keepSelection = true) => {
@@ -156,18 +155,6 @@ function Dashboard() {
           <p className="muted small">Repository import is synchronous and can take tens of seconds for large repositories.</p>
         </form>
 
-        <form className="card form" onSubmit={(event) => {
-          event.preventDefault();
-          saveAccessKey(keyInput.trim());
-          setNotice(keyInput.trim() ? "Access key saved on this device." : "Access key cleared.");
-        }}>
-          <h3>Write access key</h3>
-          <label>X-Access-Key (only if the API requires one)
-            <input type="password" value={keyInput} autoComplete="off"
-              onChange={(event) => setKeyInput(event.target.value)}
-              placeholder="Stored locally, never sent on reads" /></label>
-          <button type="submit" className="ghost">Save key</button>
-        </form>
         <p className="muted small">API: {api.base}</p>
       </aside>
 
