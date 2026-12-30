@@ -9,6 +9,8 @@ Product endpoints follow docs/API-CONTRACT.md.
 from __future__ import annotations
 
 import logging
+import time
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -36,7 +38,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="DeployWatch API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="DeployWatch API", version="1.0.0", lifespan=lifespan)
 
 # Dashboard and engine page run on their own origin; origins are
 # explicit, never "*". Both env names are honoured during the
@@ -89,6 +91,34 @@ async def handle_unexpected_error(_: Request, exc: Exception) -> JSONResponse:
     return _envelope(500, "internal_error", "Internal server error.")
 
 
+# Simple per-IP rate limit on write/import/investigate paths (M1) and
+# security headers on every response (M3). In-process state is fine for
+# the single-instance free-tier deployment; revisit if workers scale.
+_WRITE_PATHS = ("/projects", "/engine/import", "/incidents/")
+_hits: dict[str, deque] = defaultdict(deque)
+RATE_LIMIT = 120
+RATE_WINDOW_SECONDS = 60.0
+
+
+@app.middleware("http")
+async def guardrails(request: Request, call_next):
+    if request.method in ("POST", "PATCH", "DELETE") and request.url.path.startswith(_WRITE_PATHS):
+        client = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+        bucket = _hits[client]
+        while bucket and now - bucket[0] > RATE_WINDOW_SECONDS:
+            bucket.popleft()
+        if len(bucket) >= RATE_LIMIT:
+            return _envelope(429, "rate_limited", "Too many write requests; retry shortly.")
+        bucket.append(now)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    return response
+
+
 app.include_router(deploywatch_router)
 app.include_router(engine_router)
 # Investigation service: correlation + cited evidence per contract.
@@ -97,4 +127,4 @@ app.include_router(investigation_router)
 
 @app.get("/health")
 def health() -> dict[str, str | int]:
-    return {"status": "ok", "service": "deploywatch", "phase": 1}
+    return {"status": "ok", "service": "deploywatch"}
