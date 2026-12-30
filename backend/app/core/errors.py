@@ -30,8 +30,12 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
-        first = exc.errors()[0] if exc.errors() else {}
-        message = str(first.get("msg", "Invalid request"))
+        parts = []
+        for err in exc.errors()[:5]:
+            loc = [str(part) for part in err.get("loc", []) if part != "body"]
+            field = ".".join(loc) if loc else "request"
+            parts.append(f"{field}: {err.get('msg', 'invalid value')}")
+        message = "; ".join(parts) or "Invalid request"
         return _envelope(422, "validation_error", message)
 
     @app.exception_handler(StarletteHTTPException)
