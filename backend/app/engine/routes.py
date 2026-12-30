@@ -1,8 +1,7 @@
 """Engine endpoints (added to the API contract in the spike PR).
 
 - ``POST /engine/import`` — synchronous GitHub import; write endpoint,
-  requires ``X-Access-Key`` when ``DEPLOYWATCH_ACCESS_KEY`` is set,
-  unless public demo mode (``DEPLOYWATCH_PUBLIC_ACCESS=true``) is on.
+  requires ``X-Access-Key``; public demo mode never opens writes.
 - ``GET /engine/repositories/{repository_id}/map`` — flowchart map
   (nodes/edges/groups) plus structure. If the snapshot was wiped but
   its metadata sidecar remains, it is re-imported on demand from the
@@ -14,6 +13,8 @@ Imported code is read as data only and never executed.
 """
 
 from __future__ import annotations
+
+import secrets
 
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, Field
@@ -43,10 +44,15 @@ class EngineImportRequest(BaseModel):
 
 def _require_access_key(x_access_key: str | None) -> None:
     engine_settings = get_engine_settings()
-    if engine_settings.public_access:
-        return
     expected = engine_settings.access_key
-    if expected and x_access_key != expected:
+    if not expected:
+        if engine_settings.public_access:
+            raise EngineError(
+                "Writes are disabled until DEPLOYWATCH_ACCESS_KEY is set.",
+                status_code=503,
+            )
+        return
+    if x_access_key is None or not secrets.compare_digest(x_access_key, expected):
         raise EngineError("A valid X-Access-Key header is required.", status_code=401)
 
 

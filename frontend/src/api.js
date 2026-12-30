@@ -2,8 +2,22 @@
 // time; the local default matches `uvicorn app.main:app` on port 8000.
 const BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
+const ACCESS_KEY_STORAGE = "deploywatch-access-key";
+
+export function getAccessKey() {
+  try { return localStorage.getItem(ACCESS_KEY_STORAGE) || ""; } catch { return ""; }
+}
+export function setAccessKey(value) {
+  try {
+    if (value) localStorage.setItem(ACCESS_KEY_STORAGE, value);
+    else localStorage.removeItem(ACCESS_KEY_STORAGE);
+  } catch { /* storage unavailable; key simply will not persist */ }
+}
+
 async function request(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const accessKey = getAccessKey();
+  if (accessKey) headers["X-Access-Key"] = accessKey;
   let response;
   try {
     response = await fetch(`${BASE}${path}`, { ...options, headers });

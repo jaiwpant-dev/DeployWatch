@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "./api.js";
+import { api, getAccessKey, setAccessKey } from "./api.js";
 import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
@@ -604,11 +604,17 @@ export default function App() {
                 <div className="card-head"><h3>Workspace</h3></div>
                 <ul className="rows">
                   <li><span>API base</span><code>{api.base}</code></li>
-                  <li><span>Access mode</span><strong>Public demo — no API key required</strong></li>
+                  <li><span>Access mode</span><strong>Public read-only demo — writes need the access key</strong></li>
                   <li><span>Environment</span><strong>Production</strong></li>
                   <li><span>Theme</span><button type="button" className="ghost" onClick={() => setTheme(theme === "dark" ? "dim" : "dark")}>{theme}</button></li>
                 </ul>
-                <p className="muted small">Secrets stay in the hosting dashboards (Render, Vercel, GitHub Actions) and never in this frontend.</p>
+                <form className="inline-form" onSubmit={(e) => { e.preventDefault(); setAccessKey(new FormData(e.target).get("access_key")?.trim() || ""); setNotice("Access key saved in this browser. Writes will use it."); }}>
+                  <label>Write access key
+                    <input name="access_key" type="password" autoComplete="off" defaultValue={getAccessKey()} placeholder="Paste the DeployWatch access key" />
+                  </label>
+                  <button type="submit" className="primary">Save key</button>
+                </form>
+                <p className="muted small">Reads are public. Creating, recording, investigating and deleting require this key; it is stored only in this browser and sent as a header. Hosting secrets stay in Render, Vercel and GitHub Actions.</p>
               </section>
             </>
           )}
