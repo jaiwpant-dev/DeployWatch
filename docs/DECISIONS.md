@@ -2,6 +2,30 @@
 
 One dated line per decision. Newest first.
 
+- 2026-12-30 — Deployment identity and ordering (junior-review fixes):
+  deployments deduplicate on project + commit_sha (unique constraint), so
+  a push webhook and a deployment_status success for one commit are one
+  deployment, one timeline node, one smoke run; manual re-recording the
+  same SHA returns the existing deployment. previous_sha chains by record
+  creation order, never deployed_at (head-commit timestamps can invert
+  the chain investigation compare_range depends on). Smoke checks record
+  against the deployment only and never touch monitor
+  current_state/last_checked_at/counters.
+
+- 2026-12-30 — Smoke-check timing rule decided before Phase 2: a push
+  webhook does not mean the new deployment is live, so smoke checks wait
+  an initial delay (default 60s, `DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS`),
+  then run every monitor; failed attempts retry up to 3 attempts total
+  spaced 30s (`DEPLOYWATCH_SMOKE_RETRY_DELAY_SECONDS`,
+  `DEPLOYWATCH_SMOKE_MAX_ATTEMPTS`) before smoke-failed is declared. A
+  slow pass (cold start) counts as a pass. Smoke runs as an in-process
+  background task in the MVP, so a restart/sleep during the delay can
+  leave a deployment smoke-pending; a durable worker/sweep replaces this
+  before launch. Smoke checks are recorded as evidence but do not drive
+  incidents; the regular checker governs incidents. GitHub push webhooks
+  create deployments only for the default branch, and deployment_status
+  only on production success.
+
 - 2026-12-30 — Checker timeout defaults to 75s
   (`DEPLOYWATCH_CHECK_TIMEOUT_SECONDS`), well above the 10s cold-start
   threshold: a sleeping free-tier site wakes in 30–60s, so a 10s timeout

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import FlowMap from "./FlowMap.jsx";
 
-// Engine spike page: import a public GitHub repository through the
-// engine endpoints and render its flowchart dependency map with real
-// data. The dashboard replaces this page in the DeployWatch core slice;
-// the FlowMap component and endpoint shapes stay.
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+// Code map page: import a public GitHub repository through the engine
+// endpoints and render its flowchart dependency map with real data.
+import { accessKey } from "./api.js";
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
 export default function EngineMapPage() {
   const [githubUrl, setGithubUrl] = useState("");
@@ -22,7 +22,10 @@ export default function EngineMapPage() {
     try {
       const importResponse = await fetch(`${API_BASE}/engine/import`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessKey() ? { "X-Access-Key": accessKey() } : {}),
+        },
         body: JSON.stringify({ github_url: githubUrl.trim() }),
       });
       const importBody = await importResponse.json();
