@@ -1,53 +1,187 @@
 # DeployWatch
 
-**When a deployment breaks your site, DeployWatch shows you which deployment
-did it, which files changed, and which modules were affected — with evidence.**
+**Deployment monitoring with codebase-aware failure investigation —
+powered by the CodeSense engine.**
 
-DeployWatch monitors a deployed web application and, when an endpoint starts
-failing, links the failure to the most recent deployment commit and the code
-modules that deployment touched. The investigation view combines the failed
-check, the deployment diff, affected modules highlighted on a flowchart code
-map, and a citation-grounded explanation labelled as a hypothesis with a
-confidence level. Uptime dashboards tell you a site is down; codebase tools
-tell you how code is structured. DeployWatch connects the two: a broken
-endpoint, traced back to the change that most likely broke it.
+When a deployment breaks your site, DeployWatch shows you which
+deployment did it, which files changed, and which modules were
+affected — with evidence. Uptime dashboards tell you a site is down;
+codebase tools tell you how code is structured. DeployWatch connects
+the two: a broken endpoint, traced back to the change that most likely
+broke it.
 
-DeployWatch is a separate, dashboard-first product. It reuses the CodeSense
-code-understanding engine (repository import, flowchart map, search, and
-citation grounding) as an internal module. The original CodeSense product
-remains live and untouched.
+A project in DeployWatch is one GitHub repository plus one deployed
+URL. DeployWatch checks the deployed endpoints on a schedule, records
+deployments (manually or from a GitHub webhook) with post-deployment
+smoke checks, and when failures start it opens an incident linked to
+the most recent deployment — labelled **suspected**, never blamed
+without evidence. The investigation view then combines the failed
+check, the deployment diff, affected modules, and a citation-grounded
+explanation with a confidence level.
 
-## Status
+DeployWatch is a separate, dashboard-first product. It reuses the
+CodeSense code-understanding engine (repository import, flowchart map,
+search, and citation grounding) as an internal module. The original
+CodeSense product remains live and untouched.
 
-Phase 0 — repository, CI, documentation, and API contract setup. No monitoring
-features are live yet. See [PHASE0-CHECKLIST.md](PHASE0-CHECKLIST.md) for the
-setup steps and exit test, and [docs/PROJECT-CONTEXT.md](docs/PROJECT-CONTEXT.md)
-for the shared project context.
+## Status — what works today
 
-## Stack
+Honest status, no placeholders dressed up as features:
 
-- Frontend: React + Vite (dashboard-first)
-- Backend: FastAPI (Python 3.12), one modular monolith
-- Database: Supabase Postgres
-- Checker: external cron trigger (GitHub Actions) calling a protected endpoint,
-  because free-tier web services sleep; the schedule stays disabled until the
-  checker endpoint ships in Phase 1
+**Working now**
 
-## Module map
+- Projects and monitors API with a dashboard-first React frontend
+  (project health, monitors, incidents, deployments).
+- Scheduled HTTP checking with an SSRF guard (public http/https only,
+  re-validated on every redirect), a 75s timeout so sleeping
+  free-tier sites can wake and pass as flagged cold starts, and an
+  incident state machine (opens after 2 consecutive failures, closes
+  after 2 consecutive successes).
+- Deployments recorded manually or via a signed GitHub webhook
+  (push on the default branch, production `deployment_status`
+  success), deduplicated per commit, with smoke checks on a
+  delay-and-retry timing rule. Smoke attempts are claimed durably, so
+  a restart during the delay delays the verdict to the next checker
+  run instead of losing it.
+- Deployment chart: one node per deployment (green only on smoke
+  pass, definite red only on smoke failure, "suspected" when an
+  incident followed), incident markers, and a median/p95 latency band
+  with cold starts marked separately and gaps preserved — never a
+  raw latency line.
+- Production deployment preparation: Render Blueprint, Vercel config,
+  Alembic migrations, and a go-live runbook
+  ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md),
+  [docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md)). The
+  checker cron schedule is deliberately not enabled yet; that is a
+  pending developer decision documented in the runbook.
 
-Backend modules live under `backend/app/`:
+**Being connected**
+
+- The failure-investigation service (changed files for the suspected
+  deployment, affected modules with reasons, check-first order,
+  `path:line` citations, confidence). The dashboard panel already
+  consumes the frozen contract shape; until the service is wired in,
+  the API answers an honest `501 investigation_not_available` and the
+  panel says so instead of fabricating evidence.
+- Highlighting changed files on the CodeSense flowchart code map
+  (the dashboard state seam is ready; it lights up with the engine
+  wiring).
+
+**Not in the MVP**
+
+- User accounts / multi-user auth (a single write access key guards
+  writes), private repositories, Slack/email alerts, auto-fix or
+  pull-request generation, multi-repository projects.
+
+## Architecture
+
+One modular monolith — no microservices.
+
+| Piece | Choice |
+| --- | --- |
+| Frontend | React + Vite, dashboard-first (`frontend/`) |
+| Backend | FastAPI, Python 3.12 (`backend/`) |
+| Database | Supabase Postgres in production, SQLite locally |
+| Schema | Alembic migrations in production; `create_all` locally |
+| Checker trigger | GitHub Actions cron calling a protected endpoint every 5 minutes, because free-tier web services sleep |
+| Hosting | Backend on Render (free tier), dashboard on Vercel |
+
+Backend modules under `backend/app/`:
 
 | Module | Responsibility |
 | --- | --- |
-| `deploywatch/` | Projects, monitors, checker, incidents, deployments, smoke checks |
+| `deploywatch/` | Projects, monitors, checker, incidents, deployments, smoke checks, deployment timeline |
 | `engine/` | CodeSense engine as a module: repository import, flowchart map, search, citation grounding |
 | `investigation/` | Correlation of a failure to a deployment and affected modules, grounded explanation |
-| `core/` | Configuration, database session, security (SSRF guard, webhook HMAC) |
+| `core/` | Configuration, database session, error envelope, access key, SSRF guard |
 
-The frontend lives in `frontend/`. Architecture detail:
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). API contract:
-[docs/API-CONTRACT.md](docs/API-CONTRACT.md). Decisions:
-[docs/DECISIONS.md](docs/DECISIONS.md).
+Detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
+API contract: [docs/API-CONTRACT.md](docs/API-CONTRACT.md) ·
+Decisions: [docs/DECISIONS.md](docs/DECISIONS.md) ·
+Project context: [docs/PROJECT-CONTEXT.md](docs/PROJECT-CONTEXT.md)
+
+## Local development
+
+Prerequisites: Python 3.12 and Node.js 18+.
+
+Backend (terminal 1):
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt -r requirements-dev.txt
+uvicorn app.main:app --reload    # http://localhost:8000, GET /health
+```
+
+With no environment set, the API uses a local SQLite database
+(`backend/deploywatch.db`) and write endpoints are open — local
+development only. Environment variable names (never values) are in
+[.env.example](.env.example).
+
+Optional demo data — one clearly-labelled sample project with
+monitors, check history, deployments, and an open incident, so the
+dashboard and chart have something to render. Local SQLite only; the
+script refuses any other database URL:
+
+```bash
+cd backend
+python scripts/seed_demo.py            # add --reset to reseed
+```
+
+Frontend (terminal 2):
+
+```bash
+cd frontend
+npm ci
+npm run dev                      # http://localhost:5173
+```
+
+The dashboard talks to `http://localhost:8000` by default; set
+`VITE_API_BASE_URL` (see `frontend/.env.example`) to point elsewhere.
+If the API has a write access key configured, enter it in the
+dashboard's access-key panel; it is stored in browser local storage
+and sent only on writes.
+
+Tests and lint:
+
+```bash
+cd backend
+python -m pytest
+ruff check .
+cd ../frontend && npm run build
+```
+
+## Deployment
+
+Production go-live is a runbook, not a leap:
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers Supabase, Render,
+Vercel, the checker cron, and the GitHub webhook in order, with the
+environment-variable table and a post-go-live smoke checklist.
+[docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md) is the ordered
+checklist with an owner for every step. Secrets live only in the
+hosting dashboards — never in this repository.
+
+## Repository structure
+
+```text
+backend/
+  app/
+    core/           config, database, errors, security, SSRF guard
+    deploywatch/    projects, monitors, checker, incidents,
+                    deployments, smoke checks, timeline
+    engine/         CodeSense engine module
+    investigation/  failure investigation (service being connected)
+  alembic/          production schema migrations
+  scripts/          local helpers (demo seed)
+  tests/            pytest suite
+frontend/
+  src/              dashboard, deployment chart, investigation panel
+docs/               architecture, API contract, decisions,
+                    deployment runbook, go-live checklist
+render.yaml         Render Blueprint for the backend
+.github/workflows/  CI and the checker cron trigger
+```
 
 ## Team and ownership
 
@@ -55,22 +189,26 @@ The frontend lives in `frontend/`. Architecture detail:
   `engine/` and `investigation/`
 - **hh** ([@jaiwpant-dev](https://github.com/jaiwpant-dev)) —
   `deploywatch/` and the dashboard
-- Shared: `core/`, the API contract, the dashboard shell, and documentation.
-  Changes to the frozen API contract require both developers' approval. The
-  investigation data contract is frozen first, before parallel work depends
-  on it. Every shared pull request has exactly one owner.
+- Shared: `core/`, the API contract, the dashboard shell, and
+  documentation. Every shared pull request has exactly one owner.
 
-## Working rules
+## Contributing / working rules
 
-- No direct pushes to `main`: branch, pull request, review by the other
-  developer, green CI, then merge.
-- A phase is done only when its exit test passes on the live deployment.
-- No fake buttons: everything in the UI works.
-- Secrets live in environment variables only — never in code, pull requests,
-  or chat. See [.env.example](.env.example) for the variable names.
+- No direct pushes to `main`: branch, pull request, review by the
+  other developer, green CI (backend + frontend), then merge. Branch
+  protection enforces this, including for admins.
+- Changes to the frozen API contract
+  ([docs/API-CONTRACT.md](docs/API-CONTRACT.md)) require both
+  developers' approval; additive endpoints are documented as such.
+- A phase is done only when its exit test passes on the live
+  deployment — "done" means verified live, not just merged.
+- No fake buttons and no fabricated evidence: every control works
+  against the real API, and unavailable features say so honestly.
+- Secrets live in environment variables only — never in code, pull
+  requests, or chat. See [.env.example](.env.example) for names.
 - Every architectural decision gets a dated line in
   [docs/DECISIONS.md](docs/DECISIONS.md).
-- Incident-to-deployment correlation is labelled **suspected**, never blamed
-  without evidence; a failed post-deployment smoke check is the only definite
-  red. Latency is shown as a median/p95 band with cold starts marked
-  separately, never as a raw line.
+- Incident-to-deployment correlation is labelled **suspected**,
+  never blamed without evidence; a failed post-deployment smoke
+  check is the only definite red. Latency is shown as a median/p95
+  band with cold starts marked separately, never as a raw line.
