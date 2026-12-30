@@ -1,0 +1,44 @@
+// DeployWatch API client. Base URL comes from VITE_API_BASE_URL at build
+// time; the local default matches `uvicorn app.main:app` on port 8000.
+const BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+
+export function accessKey() {
+  return localStorage.getItem("deploywatch_access_key") || "";
+}
+
+export function saveAccessKey(value) {
+  if (value) localStorage.setItem("deploywatch_access_key", value);
+  else localStorage.removeItem("deploywatch_access_key");
+}
+
+async function request(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const key = accessKey();
+  if (key && options.method && options.method !== "GET") headers["X-Access-Key"] = key;
+  let response;
+  try {
+    response = await fetch(`${BASE}${path}`, { ...options, headers });
+  } catch {
+    throw new Error(`Cannot reach the DeployWatch API at ${BASE}. Is the backend running?`);
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body?.error?.message || `Request failed (${response.status}).`);
+  }
+  return body;
+}
+
+export const api = {
+  base: BASE,
+  listProjects: () => request("/projects"),
+  getProject: (id) => request(`/projects/${id}`),
+  createProject: (payload) =>
+    request("/projects", { method: "POST", body: JSON.stringify(payload) }),
+  listMonitors: (id) => request(`/projects/${id}/monitors`),
+  createMonitor: (id, payload) =>
+    request(`/projects/${id}/monitors`, { method: "POST", body: JSON.stringify(payload) }),
+  listIncidents: (id) => request(`/projects/${id}/incidents`),
+  listDeployments: (id) => request(`/projects/${id}/deployments`),
+  recordDeployment: (id, payload) =>
+    request(`/projects/${id}/deployments`, { method: "POST", body: JSON.stringify(payload) }),
+};
