@@ -1,22 +1,31 @@
 # DeployWatch Backend
 
-FastAPI modular monolith. Phase 1 implements the DeployWatch core:
-projects, monitors, the checker with its incident state machine,
-deployments with smoke checks, the GitHub webhook, and the
-internal checker trigger, following the frozen contract in
+FastAPI modular monolith. Phase 1 implements the DeployWatch core
+(projects, monitors, the checker with its incident state machine,
+deployments with smoke checks, the GitHub webhook, the internal
+checker trigger) and the CodeSense engine module (repository import,
+flowchart dependency map, search, citation grounding) behind
+`/engine/*` endpoints, following the frozen contract in
 [../docs/API-CONTRACT.md](../docs/API-CONTRACT.md).
 
 Module layout under `app/`:
 
 - `deploywatch/` — projects, monitors, checker, checks, incidents,
   deployments model. The engine import seam is
-  `deploywatch/engine_hook.py`: until the engine spike lands, project
-  creation proceeds with a placeholder `repository_id` and
-  `imported_commit_sha` null. That is a pre-spike placeholder state —
-  nothing has been imported — not the contract's unresolved-SHA state
-  (snapshot imported, exact SHA unknown), and project creation is not
-  live-done until the spike's real importer replaces it.
-- `engine/` — CodeSense engine module (repository import, map, search).
+  `deploywatch/engine_hook.py`: it re-exports the engine's single
+  `RepositoryImportError`/`ImportResult` and defaults to the real
+  `GitHubEngineImporter`, so project creation imports synchronously and
+  a failed import answers `422 repository_import_failed` with no
+  project created. `imported_commit_sha` is null only in the
+  contract's unresolved-SHA state (snapshot imported, exact SHA
+  unknown, confidence capped at medium). After an ephemeral-storage
+  wipe, snapshots re-import on demand driven from the durable Project
+  row (`ensure_project_snapshot`), not the storage-dir sidecar.
+- `engine/` — CodeSense engine module (repository import, flowchart
+  map, search, citation grounding). Endpoints: `POST /engine/import`,
+  `GET /engine/repositories/{id}/map`,
+  `GET /engine/repositories/{id}/search`. Imported code is read as
+  data only and never executed.
 - `investigation/` — failure correlation and grounded explanation.
 - `core/` — configuration, database session, error envelope, access key,
   SSRF guard.
@@ -52,7 +61,18 @@ Names only; real values live in the hosting environment (see
 - `DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS` /
   `DEPLOYWATCH_SMOKE_RETRY_DELAY_SECONDS` / `DEPLOYWATCH_SMOKE_MAX_ATTEMPTS`
   — smoke timing rule (defaults 60 / 30 / 3).
-- `DEPLOYWATCH_CORS_ORIGINS` — comma-separated dashboard origins.
+- `DEPLOYWATCH_CORS_ORIGINS` — comma-separated dashboard origins
+  (honoured alongside the engine's `CORS_ORIGINS`).
+- `ENGINE_STORAGE_DIR` — imported snapshot root
+  (default `backend/data/imports/`, ephemeral on free-tier hosting;
+  snapshots re-import on demand from the stored commit SHA).
+- `GITHUB_TOKEN` — optional; raises GitHub API rate limits for commit
+  SHA resolution and repository compare.
+- `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS` —
+  investigation explanations (Phase 3); import, map, and search work
+  without them.
+- `CORS_ORIGINS` — comma-separated frontend origins for the engine page
+  (default `http://localhost:5173,http://127.0.0.1:5173`).
 - `DEPLOYWATCH_CHECK_TIMEOUT_SECONDS` — per-check HTTP timeout; default
   75. It must stay well above the 10s cold-start threshold so a sleeping
   free-tier site (30–60s wake) can still answer successfully and be
