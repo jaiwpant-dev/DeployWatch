@@ -85,9 +85,16 @@ def project_health(db: Session, project: Project, now: datetime | None = None) -
 def deployment_dict(deployment: Deployment) -> dict:
     return {
         "id": deployment.id,
+        "project_id": deployment.project_id,
         "commit_sha": deployment.commit_sha,
         "previous_sha": deployment.previous_sha,
+        "branch": deployment.branch,
+        "note": deployment.note,
+        "message": deployment.message,
         "source": deployment.source,
         "deployed_at": iso(deployment.deployed_at),
         "smoke_status": deployment.smoke_status,
+        "smoke_checked_at": iso(deployment.smoke_checked_at),
+        "smoke_attempts": deployment.smoke_attempts,
+        "smoke_checks": deployment.smoke_checks or [],
     }

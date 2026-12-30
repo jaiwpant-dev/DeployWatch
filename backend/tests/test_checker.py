@@ -128,7 +128,10 @@ def test_slow_passing_check_flagged_cold_start_and_excluded(db_session, monkeypa
 
     # Mocked elapsed time: the site wakes after 45s and then passes.
     ticks = iter([1000.0, 1045.0])
-    monkeypatch.setattr(checker.time, "monotonic", lambda: next(ticks))
+    # Replace checker's time reference only; patching time.monotonic itself
+    # would break the test client's own timers.
+    from types import SimpleNamespace
+    monkeypatch.setattr(checker, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
     client = _client(lambda req: httpx.Response(200, text="ok"))
     check, opened, _ = checker.run_monitor_check(db_session, monitor, client=client, now=now)
     assert check.ok and check.latency_ms == 45_000
