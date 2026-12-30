@@ -165,8 +165,14 @@ def create_project(payload: ProjectCreate, db: DbSession) -> dict:
 
 
 @router.get("/projects")
-def list_projects(db: DbSession) -> dict:
-    projects = db.scalars(select(Project).order_by(Project.created_at)).all()
+def list_projects(
+    db: DbSession,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
+    projects = db.scalars(
+        select(Project).order_by(Project.created_at).limit(limit).offset(offset)
+    ).all()
     items = []
     for project in projects:
         body = project_dict(project)
@@ -280,10 +286,19 @@ def create_monitor(
 
 
 @router.get("/projects/{project_id}/monitors")
-def list_monitors(project_id: str, db: DbSession) -> dict:
+def list_monitors(
+    project_id: str,
+    db: DbSession,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
     project = _get_project(db, project_id)
     monitors = db.scalars(
-        select(Monitor).where(Monitor.project_id == project.id).order_by(Monitor.created_at)
+        select(Monitor)
+        .where(Monitor.project_id == project.id)
+        .order_by(Monitor.created_at)
+        .limit(limit)
+        .offset(offset)
     ).all()
     return {"monitors": [monitor_dict(m) for m in monitors]}
 
@@ -302,8 +317,10 @@ def list_checks(
     checks = db.scalars(
         select(Check)
         .where(Check.monitor_id == monitor.id, Check.checked_at >= since)
-        .order_by(Check.checked_at.asc())  # newest last, gaps preserved
+        .order_by(Check.checked_at.desc())
+        .limit(2000)
     ).all()
+    checks = list(reversed(checks))  # newest last, gaps preserved
     return {
         "checks": [
             {
@@ -322,7 +339,12 @@ def list_checks(
 
 
 @router.get("/projects/{project_id}/incidents")
-def list_incidents(project_id: str, db: DbSession) -> dict:
+def list_incidents(
+    project_id: str,
+    db: DbSession,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
     project = _get_project(db, project_id)
     monitor_ids = db.scalars(
         select(Monitor.id).where(Monitor.project_id == project.id)
@@ -334,6 +356,8 @@ def list_incidents(project_id: str, db: DbSession) -> dict:
                 select(Incident)
                 .where(Incident.monitor_id.in_(monitor_ids))
                 .order_by(Incident.closed_at.is_not(None), Incident.opened_at.desc())
+                .limit(limit)
+                .offset(offset)
             ).all()
         )
     return {
@@ -391,12 +415,19 @@ def record_deployment(
 
 
 @router.get("/projects/{project_id}/deployments")
-def list_deployments(project_id: str, db: DbSession) -> dict:
+def list_deployments(
+    project_id: str,
+    db: DbSession,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
     project = _get_project(db, project_id)
     deployments = db.scalars(
         select(Deployment)
         .where(Deployment.project_id == project.id)
         .order_by(Deployment.created_at.desc(), Deployment.id.desc())
+        .limit(limit)
+        .offset(offset)
     ).all()
     return {"deployments": [deployment_dict(d) for d in deployments]}
 
