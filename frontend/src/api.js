@@ -39,6 +39,7 @@ export const api = {
     request(`/projects/${id}/monitors`, { method: "POST", body: JSON.stringify(payload) }),
   listIncidents: (id) => request(`/projects/${id}/incidents`),
   listDeployments: (id) => request(`/projects/${id}/deployments`),
+  getTimeline: (id, range) => request(`/projects/${id}/timeline?range=${range}`),
   recordDeployment: (id, payload) =>
     request(`/projects/${id}/deployments`, { method: "POST", body: JSON.stringify(payload) }),
 };

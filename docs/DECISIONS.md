@@ -83,3 +83,12 @@ One dated line per decision. Newest first.
   Phase 4.
 - 2026-12-30 — API contract frozen before parallel work; frozen-contract
   changes require both developers' approval.
+
+- 2026-12-30 — Deployment chart data lands as one additive read,
+  `GET /projects/{id}/timeline?range=24h|7d` (no frozen shape changed):
+  deployment nodes, incident markers, median/p95 latency buckets
+  (hourly for 24h, 6-hourly for 7d) with cold-start marks and null gap
+  buckets. Smoke checks stay out of the latency band. `changed_files`
+  is null (unknown) until engine wiring computes it; clicking a node
+  selects the deployment now, flowchart highlight lands with that
+  wiring.

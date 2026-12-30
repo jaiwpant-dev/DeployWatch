@@ -1,0 +1,195 @@
+"""Deployment chart timeline: bucket math, gaps, cold starts, suspicion."""
+
+from datetime import UTC, datetime, timedelta
+
+from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
+from app.deploywatch.timeline import project_timeline
+
+NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+
+
+def _seed(db):
+    project = Project(
+        name="Demo",
+        github_owner="owner",
+        github_repo="repo",
+        production_url="https://example.onrender.com",
+    )
+    db.add(project)
+    db.flush()
+    monitor = Monitor(
+        project_id=project.id, name="API", url="https://example.onrender.com/health"
+    )
+    db.add(monitor)
+    db.flush()
+    return project, monitor
+
+
+def _check(db, monitor, at, latency, ok=True, cold=False, deployment_id=None):
+    db.add(
+        Check(
+            monitor_id=monitor.id,
+            checked_at=at,
+            ok=ok,
+            status_code=200 if ok else 500,
+            latency_ms=latency,
+            cold_start=cold,
+            error_type=None if ok else "http",
+            deployment_id=deployment_id,
+        )
+    )
+
+
+def _deployment(db, project, sha, at, smoke="passed", previous=None):
+    deployment = Deployment(
+        project_id=project.id,
+        commit_sha=sha,
+        previous_sha=previous,
+        branch="main",
+        source="webhook",
+        deployed_at=at,
+        created_at=at,
+        smoke_status=smoke,
+    )
+    db.add(deployment)
+    db.flush()
+    return deployment
+
+
+def test_bucket_math_cold_exclusion_and_gap(db_session):
+    project, monitor = _seed(db_session)
+    start = NOW - timedelta(hours=24)
+    # Bucket 0: four good samples -> median 250, p95 400 (nearest rank).
+    for minutes, latency in [(5, 100), (15, 200), (25, 300), (35, 400)]:
+        _check(db_session, monitor, start + timedelta(minutes=minutes), latency)
+    # A 45s cold start in the same bucket: excluded, but marked.
+    _check(db_session, monitor, start + timedelta(minutes=45), 45000, cold=True)
+    # A fast failure and a smoke check must not enter the band either.
+    _check(db_session, monitor, start + timedelta(minutes=50), 10, ok=False)
+    deployment = _deployment(db_session, project, "a" * 40, start + timedelta(hours=2))
+    _check(
+        db_session,
+        monitor,
+        start + timedelta(minutes=55),
+        9999,
+        deployment_id=deployment.id,
+    )
+    db_session.commit()
+
+    body = project_timeline(db_session, project, "24h", now=NOW)
+    assert body["bucket_seconds"] == 3600
+    assert len(body["latency_buckets"]) == 24
+
+    first = body["latency_buckets"][0]
+    assert first["median_ms"] == 250
+    assert first["p95_ms"] == 400
+    assert first["sample_count"] == 4
+    assert first["check_count"] == 6  # smoke check excluded from the count
+    assert first["failed_count"] == 1
+    assert first["cold_start_count"] == 1
+    assert len(first["cold_start_marks"]) == 1
+
+    # Bucket 1 has no checks at all: a preserved gap, not a zero.
+    gap = body["latency_buckets"][1]
+    assert gap["median_ms"] is None
+    assert gap["p95_ms"] is None
+    assert gap["sample_count"] == 0
+    assert gap["check_count"] == 0
+
+
+def test_seven_day_buckets(db_session):
+    project, monitor = _seed(db_session)
+    _check(db_session, monitor, NOW - timedelta(hours=1), 300)
+    db_session.commit()
+    body = project_timeline(db_session, project, "7d", now=NOW)
+    assert body["bucket_seconds"] == 6 * 3600
+    assert len(body["latency_buckets"]) == 28
+    assert body["latency_buckets"][-1]["median_ms"] == 300
+
+
+def test_suspected_labelling_and_window(db_session):
+    project, monitor = _seed(db_session)
+    start = NOW - timedelta(hours=24)
+    old = _deployment(
+        db_session, project, "b" * 40, start - timedelta(hours=3), smoke="passed"
+    )
+    suspected = _deployment(
+        db_session,
+        project,
+        "c" * 40,
+        start + timedelta(hours=4),
+        smoke="passed",
+        previous="b" * 40,
+    )
+    failed = _deployment(
+        db_session,
+        project,
+        "d" * 40,
+        start + timedelta(hours=8),
+        smoke="failed",
+        previous="c" * 40,
+    )
+    incident = Incident(
+        monitor_id=monitor.id,
+        opened_at=start + timedelta(hours=5),
+        closed_at=None,
+        suspected_deployment_id=suspected.id,
+        opening_check={"checked_at": "2026-12-29T17:00:00Z", "status_code": 500},
+        closing_check=None,
+    )
+    # Opened before the window, still open: overlaps, so it is included.
+    overlapping = Incident(
+        monitor_id=monitor.id,
+        opened_at=start - timedelta(hours=2),
+        closed_at=None,
+        suspected_deployment_id=old.id,
+        opening_check={"checked_at": "2026-12-29T10:00:00Z", "status_code": 500},
+        closing_check=None,
+    )
+    # Closed before the window: excluded.
+    stale = Incident(
+        monitor_id=monitor.id,
+        opened_at=start - timedelta(hours=5),
+        closed_at=start - timedelta(hours=4),
+        suspected_deployment_id=None,
+        opening_check={"checked_at": "2026-12-29T07:00:00Z", "status_code": 500},
+        closing_check={"checked_at": "2026-12-29T08:00:00Z", "status_code": 200},
+    )
+    db_session.add_all([incident, overlapping, stale])
+    db_session.commit()
+
+    body = project_timeline(db_session, project, "24h", now=NOW)
+    deployments = {d["id"]: d for d in body["deployments"]}
+    # The pre-window deployment is not a node, even though suspected.
+    assert set(deployments) == {suspected.id, failed.id}
+    assert deployments[suspected.id]["suspected"] is True
+    assert deployments[suspected.id]["suspected_by_incident_ids"] == [incident.id]
+    assert deployments[suspected.id]["smoke_status"] == "passed"
+    assert deployments[suspected.id]["compare_range"] == {
+        "base_sha": "b" * 40,
+        "head_sha": "c" * 40,
+    }
+    assert deployments[suspected.id]["changed_files"] is None
+    assert deployments[failed.id]["suspected"] is False
+    assert deployments[failed.id]["smoke_status"] == "failed"
+
+    incidents = {i["id"]: i for i in body["incidents"]}
+    assert set(incidents) == {incident.id, overlapping.id}
+    assert incidents[incident.id]["label"] == "suspected"
+    assert incidents[incident.id]["suspected_deployment_id"] == suspected.id
+    assert incidents[incident.id]["opening_check"]["status_code"] == 500
+
+
+def test_timeline_endpoint_shape_and_errors(client, project):
+    response = client.get(f"/projects/{project['id']}/timeline?range=24h")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["range"] == "24h"
+    assert body["deployments"] == []
+    assert body["incidents"] == []
+    assert len(body["latency_buckets"]) == 24
+    assert all(b["median_ms"] is None for b in body["latency_buckets"])
+
+    assert client.get("/projects/nope/timeline").status_code == 404
+    bad = client.get(f"/projects/{project['id']}/timeline?range=30d")
+    assert bad.status_code == 422
