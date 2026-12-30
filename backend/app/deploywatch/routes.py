@@ -48,7 +48,13 @@ from app.deploywatch.models import (
     Project,
     SmokeAttempt,
 )
-from app.deploywatch.schemas import DeploymentCreate, MonitorCreate, ProjectCreate, iso
+from app.deploywatch.schemas import (
+    DeploymentCreate,
+    MonitorCreate,
+    ProjectCreate,
+    ProjectUpdate,
+    iso,
+)
 from app.deploywatch.services import deployment_dict, project_health
 from app.deploywatch.timeline import project_timeline
 from app.deploywatch.webhooks import process_webhook, verify_signature
@@ -113,6 +119,26 @@ def _get_project(db: Session, project_id: str) -> Project:
     return project
 
 
+def _reject_private_host(url: str) -> None:
+    """Production URLs are displayed, not fetched; reject literal
+    private/localhost hosts without DNS resolution (a not-yet-live
+    deployment URL must still be recordable)."""
+    import ipaddress
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ApiError(422, "invalid_production_url", "production_url must be http(s).")
+    host = parsed.hostname.lower()
+    if host in ("localhost",) or host.endswith(".local"):
+        raise ApiError(422, "unsafe_url", "production_url must be a public URL.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if not ip.is_global:
+        raise ApiError(422, "unsafe_url", "production_url must be a public URL.")
+
+
 @router.post("/projects", status_code=201, dependencies=[Depends(require_access_key)])
 def create_project(payload: ProjectCreate, db: DbSession) -> dict:
     owner, repo = parse_github_url(payload.github_url)
@@ -130,9 +156,8 @@ def create_project(payload: ProjectCreate, db: DbSession) -> dict:
             "duplicate_project",
             f"Project for {owner}/{repo} already exists (id {existing.id}).",
         )
+    _reject_private_host(payload.production_url)
     production = urlparse(payload.production_url.strip())
-    if production.scheme not in ("http", "https") or not production.hostname:
-        raise ApiError(422, "invalid_production_url", "production_url must be http(s).")
     if production.hostname in ("github.com", "www.github.com"):
         raise ApiError(
             422,
@@ -253,6 +278,55 @@ def delete_project(project_id: str, db: DbSession) -> dict:
     return {"deleted": project_id, "removed": counts}
 
 
+@router.patch(
+    "/projects/{project_id}", dependencies=[Depends(require_access_key)]
+)
+def update_project(project_id: str, payload: ProjectUpdate, db: DbSession) -> dict:
+    """Correct a project's name/production URL (demo-data cleanup path)."""
+    project = _get_project(db, project_id)
+    if payload.name is not None:
+        if not payload.name.strip():
+            raise ApiError(422, "validation_error", "name: must not be blank")
+        project.name = payload.name.strip()
+    if payload.production_url is not None:
+        _reject_private_host(payload.production_url)
+        project.production_url = payload.production_url
+    db.commit()
+    db.refresh(project)
+    return project_dict(project)
+
+
+@router.delete(
+    "/projects/{project_id}/monitors/{monitor_id}",
+    dependencies=[Depends(require_access_key)],
+)
+def delete_monitor(project_id: str, monitor_id: str, db: DbSession) -> dict:
+    """Delete one monitor and its checks/incidents (duplicate cleanup)."""
+    _get_project(db, project_id)
+    monitor = db.get(Monitor, monitor_id)
+    if monitor is None or monitor.project_id != project_id:
+        raise ApiError(404, "not_found", "Monitor not found.")
+    incident_ids = list(
+        db.scalars(select(Incident.id).where(Incident.monitor_id == monitor.id)).all()
+    )
+    counts = {}
+    if incident_ids:
+        counts["investigations"] = db.execute(
+            sql_delete(Investigation).where(
+                Investigation.incident_id.in_(incident_ids)
+            )
+        ).rowcount
+    counts["checks"] = db.execute(
+        sql_delete(Check).where(Check.monitor_id == monitor.id)
+    ).rowcount
+    counts["incidents"] = db.execute(
+        sql_delete(Incident).where(Incident.monitor_id == monitor.id)
+    ).rowcount
+    db.delete(monitor)
+    db.commit()
+    return {"deleted": monitor_id, "removed": counts}
+
+
 @router.post(
     "/projects/{project_id}/monitors",
     status_code=201,
@@ -266,6 +340,18 @@ def create_monitor(
         validate_public_url(payload.url)
     except UnsafeUrlError as exc:
         raise ApiError(422, "unsafe_url", str(exc)) from exc
+    duplicate = db.scalar(
+        select(Monitor).where(
+            Monitor.project_id == project.id,
+            func.lower(Monitor.url) == payload.url.strip().lower(),
+        )
+    )
+    if duplicate is not None:
+        raise ApiError(
+            409,
+            "duplicate_monitor",
+            f"A monitor for this URL already exists (id {duplicate.id}).",
+        )
     monitor = Monitor(
         project_id=project.id,
         name=payload.name,
