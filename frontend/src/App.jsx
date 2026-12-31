@@ -34,6 +34,16 @@ function ago(v) {
 const shortSha = (s) => (s ? s.slice(0, 7) : "—");
 const fmtMs = (v) => (v == null ? "—" : `${v}ms`);
 const fmtPct = (v) => (v == null ? "no data" : `${v}%`);
+// Checker cadence is every 5 minutes; this is an expectation from the
+// last real check, not a promise — overdue is shown honestly.
+function nextCheckLabel(v) {
+  if (!v) return "Next check: awaiting first check";
+  const due = new Date(v).getTime() + 5 * 60000;
+  const mins = Math.round((due - Date.now()) / 60000);
+  if (mins > 0) return `Next check in ~${mins}m`;
+  if (mins === 0) return "Next check due now";
+  return `Next check overdue by ~${-mins}m`;
+}
 
 function StateBadge({ state }) {
   return <span className={`badge badge-${state || "unknown"}`}>{state || "unknown"}</span>;
@@ -74,6 +84,9 @@ export default function App() {
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
   const [query, setQuery] = useState("");
+  const [range, setRange] = useState("24h");
+  const [, setNowTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setNowTick((v) => v + 1), 30000); return () => clearInterval(t); }, []);
 
   const loadProjects = useCallback(async () => {
     const body = await api.listProjects();
@@ -211,7 +224,33 @@ export default function App() {
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">D</span>
           <div><strong>DeployWatch</strong><span>Powered by CodeSense engine</span></div>
+          <span className="brand-chevron" aria-hidden="true">⌄</span>
         </div>
+        <label className="project-switcher">
+          <span className="muted small">Project</span>
+          <select value={selectedId || ""} onChange={(e) => setSelectedId(e.target.value)} aria-label="Switch project">
+            {(projects || []).length === 0 && <option value="">No projects yet</option>}
+            {(projects || []).map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+          </select>
+          <span aria-hidden="true">⇅</span>
+        </label>
+          <div className="search-wrap sidebar-search">
+            <span aria-hidden="true">⌕</span>
+            <input id="global-search" value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search projects, deployments, monitors…" aria-label="Global search" />
+            <kbd>⌘K</kbd>
+            {query.trim() && searchHits.length === 0 && (
+              <ul className="search-hits"><li><span className="muted small">No results for “{query.trim()}”</span></li></ul>
+            )}
+            {searchHits.length > 0 && (
+              <ul className="search-hits">
+                {searchHits.map(([kind, label, target], i) => (
+                  <li key={i}><button type="button" onClick={() => { setView(target); setQuery(""); }}>
+                    <span className="muted small">{kind}</span> {label}</button></li>
+                ))}
+              </ul>
+            )}
+          </div>
         <nav aria-label="Primary">
           {NAV.map(([id, label, icon]) => (
             <button key={id} type="button" className={view === id ? "nav-item active" : "nav-item"} aria-current={view === id ? "page" : undefined}
@@ -231,37 +270,32 @@ export default function App() {
             ))}
         </div>
         <div className="sidebar-foot">
-          <span className={openIncidents.length > 0 ? "dot dot-red" : notCheckedYet ? "dot dot-grey" : "dot dot-green"} />
-          <span>{statusLabel}</span>
+          <div className="systems-card">
+            <span className={openIncidents.length > 0 ? "dot dot-red" : notCheckedYet ? "dot dot-grey" : "dot dot-green"} />
+            <div><strong>{statusLabel}</strong>
+              <span className="muted small">{notCheckedYet ? "Health unknown until a check runs" : `Uptime ${fmtPct(health?.uptime_24h)} · median ${fmtMs(health?.latency_median_ms)}`}</span></div>
+          </div>
+          <div className="profile-row">
+            <span className="avatar" aria-hidden="true">D</span>
+            <div><strong>DeployWatch workspace</strong><span className="muted small">Read-only dashboard</span></div>
+          </div>
         </div>
       </aside>
 
       <div className="main-col">
         <header className="topbar">
-          <div className="search-wrap">
-            <span aria-hidden="true">⌕</span>
-            <input id="global-search" value={query} onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search projects, deployments, monitors…" aria-label="Global search" />
-            <kbd>⌘K</kbd>
-            {query.trim() && searchHits.length === 0 && (
-              <ul className="search-hits"><li><span className="muted small">No results for “{query.trim()}”</span></li></ul>
-            )}
-            {searchHits.length > 0 && (
-              <ul className="search-hits">
-                {searchHits.map(([kind, label, target], i) => (
-                  <li key={i}><button type="button" onClick={() => { setView(target); setQuery(""); }}>
-                    <span className="muted small">{kind}</span> {label}</button></li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <div className="topbar-title"><strong>{detail?.name || "DeployWatch"}</strong><span className="muted small"> {statusLabel}</span></div>
           <div className="top-actions">
-            <span className={openIncidents.length > 0 ? "status-pill bad" : notCheckedYet ? "status-pill" : "status-pill ok"}>
-              <i className={`dot ${openIncidents.length > 0 ? "dot-red" : notCheckedYet ? "dot-grey" : "dot-green"}`} />{statusLabel}
-            </span>
-            <button type="button" className="ghost" onClick={() => setView("issues")}>
-              Issues{openIncidents.length > 0 ? ` (${openIncidents.length})` : ""}
+            <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range" className="range-select">
+              <option value="24h">Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+            </select>
+            <button type="button" className="ghost" onClick={() => setView("issues")}>View logs</button>
+            <button type="button" className="white-btn" onClick={refresh}>↻ Refresh</button>
+            <button type="button" className="icon-btn" aria-label={`Issues${openIncidents.length ? `, ${openIncidents.length} open` : ""}`} onClick={() => setView("issues")}>
+              🔔{openIncidents.length > 0 && <span className="bell-badge">{openIncidents.length}</span>}
             </button>
+            <span className="avatar" aria-hidden="true">D</span>
           </div>
         </header>
 
@@ -317,34 +351,56 @@ export default function App() {
                 </section>
               </div>
 
-              {detail && <DeploymentChart projectId={detail.id} onSelectDeployment={setSelectedDeployment} />}
               {detail && (
-                <section className="card">
-                  <div className="card-head"><h3>Monitors</h3>
-                    <span className="muted small">{monitors.length} configured · uptime/latency from real checks</span></div>
-                  {monitors.length === 0
-                    ? <p className="muted">No monitors are configured for this project yet.</p>
-                    : <ul className="rows">{monitors.map((m) => (
-                      <li key={m.id}><span><i className={`dot ${m.current_state === "up" ? "dot-green" : m.current_state === "down" ? "dot-red" : "dot-grey"}`} />
-                        <strong>{m.name}</strong> <span className="muted small">{m.url}</span></span>
-                        <span className="muted small">last checked {fmtTime(m.last_checked_at)} · median {fmtMs(health?.latency_median_ms)} · uptime {fmtPct(health?.uptime_24h)}</span></li>
-                    ))}</ul>}
-                </section>
+                <div className="chart-monitors-grid">
+                  <DeploymentChart projectId={detail.id} onSelectDeployment={setSelectedDeployment} range={range} onRangeChange={setRange} />
+                  <section className="card monitors-panel">
+                    <div className="card-head"><h3>Monitors</h3>
+                      <span className="muted small">{monitors.length} configured</span></div>
+                    {monitors.length === 0
+                      ? <p className="muted">No monitors are configured for this project yet.</p>
+                      : <ul className="monitor-rows">{monitors.map((m) => (
+                        <li key={m.id}>
+                          <div className="monitor-top">
+                            <span><i className={`dot ${m.current_state === "up" ? "dot-green" : m.current_state === "down" ? "dot-red" : "dot-grey"}`} />
+                              <strong>{m.name}</strong></span>
+                            <StateBadge state={m.current_state} />
+                          </div>
+                          <div className="monitor-stats muted small">
+                            <span>Uptime {fmtPct(health?.uptime_24h)}</span>
+                            <span>Median {fmtMs(health?.latency_median_ms)}</span>
+                            <span>p95 {fmtMs(health?.latency_p95_ms)}</span>
+                          </div>
+                          <div className="muted small">{nextCheckLabel(m.last_checked_at)} · last checked {fmtTime(m.last_checked_at)}</div>
+                        </li>
+                      ))}</ul>}
+                    <p className="muted small">Uptime and latency are project-level, from real checks only.</p>
+                  </section>
+                </div>
               )}
               <div className="bottom-grid">
-                <section className="card">
-                  <div className="card-head"><h3><span className="head-icon">➤</span> Recent Deployments</h3>
+                <section className="card deployments-table-card">
+                  <div className="card-head"><h3><span className="head-icon">➤</span> Recent deployments</h3>
                     <button type="button" className="link-btn" onClick={() => setView("deployments")}>View all →</button></div>
-                  {deployments.length === 0 && <p className="muted">No deployments recorded yet. Deployment history will appear here once real deployment data is available.</p>}
-                  <ul className="recent-list">
-                    {deployments.slice(0, 3).map((d) => (
-                      <li key={d.id}>
-                        <span className={`deploy-dot ${d.smoke_status}`}>{d.smoke_status === "passed" ? "✓" : d.smoke_status === "failed" ? "!" : "…"}</span>
-                        <div><strong>{shortSha(d.commit_sha)}</strong>
-                          <span className="muted small"> {ago(d.deployed_at)} · {d.smoke_status === "passed" ? "smoke passed" : d.smoke_status}</span></div>
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="table-wrap"><table className="deploy-table">
+                    <thead><tr><th>Status</th><th>Service</th><th>Version</th><th>Commit</th><th>Environment</th><th>Duration</th><th>Time</th></tr></thead>
+                    <tbody>
+                      {deployments.length === 0 && (
+                        <tr><td colSpan="7" className="muted">No deployments recorded yet. Real deployment rows appear here once webhook data arrives — no sample rows are shown.</td></tr>
+                      )}
+                      {deployments.slice(0, 8).map((d) => (
+                        <tr key={d.id}>
+                          <td><SmokeBadge status={d.smoke_status} /></td>
+                          <td>{detail?.name || "—"}</td>
+                          <td>{d.branch || "—"}</td>
+                          <td><code>{shortSha(d.commit_sha)}</code></td>
+                          <td>{d.source || "—"}</td>
+                          <td>{d.smoke_attempts ? `${d.smoke_attempts} smoke attempt${d.smoke_attempts === 1 ? "" : "s"}` : "—"}</td>
+                          <td>{ago(d.deployed_at)}<span className="muted small"> · {fmtTime(d.deployed_at)}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table></div>
                 </section>
 
                 <section className="card">
@@ -438,7 +494,7 @@ export default function App() {
           {view === "deployments" && detail && (
             <>
               <h1 className="page-title">Deployments</h1>
-              <DeploymentChart projectId={detail.id} onSelectDeployment={setSelectedDeployment} />
+              <DeploymentChart projectId={detail.id} onSelectDeployment={setSelectedDeployment} range={range} onRangeChange={setRange} />
               {selectedDeployment?.changed_files?.length > 0 && (
                 <p className="muted small">{selectedDeployment.changed_files.length} changed files on the selected deployment.</p>
               )}
