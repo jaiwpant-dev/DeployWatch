@@ -112,6 +112,20 @@ def test_seven_day_buckets(db_session):
     assert body["latency_buckets"][-1]["median_ms"] == 300
 
 
+def test_thirty_day_buckets(db_session):
+    project, monitor = _seed(db_session)
+    _check(db_session, monitor, NOW - timedelta(days=20), 250)
+    _check(db_session, monitor, NOW - timedelta(hours=1), 300)
+    db_session.commit()
+    body = project_timeline(db_session, project, "30d", now=NOW)
+    assert body["bucket_seconds"] == 24 * 3600
+    assert len(body["latency_buckets"]) == 30
+    assert body["latency_buckets"][-1]["median_ms"] == 300
+    # The 20-day-old check lands in its own daily bucket; gaps stay null.
+    assert any(b["median_ms"] == 250 for b in body["latency_buckets"])
+    assert any(b["median_ms"] is None for b in body["latency_buckets"])
+
+
 def test_suspected_labelling_and_window(db_session):
     project, monitor = _seed(db_session)
     start = NOW - timedelta(hours=24)
@@ -195,8 +209,14 @@ def test_timeline_endpoint_shape_and_errors(client, project):
     assert len(body["latency_buckets"]) == 24
     assert all(b["median_ms"] is None for b in body["latency_buckets"])
 
+    month = client.get(f"/projects/{project['id']}/timeline?range=30d")
+    assert month.status_code == 200
+    assert month.json()["range"] == "30d"
+    assert month.json()["bucket_seconds"] == 24 * 3600
+    assert len(month.json()["latency_buckets"]) == 30
+
     assert client.get("/projects/nope/timeline").status_code == 404
-    bad = client.get(f"/projects/{project['id']}/timeline?range=30d")
+    bad = client.get(f"/projects/{project['id']}/timeline?range=90d")
     assert bad.status_code == 422
 
 

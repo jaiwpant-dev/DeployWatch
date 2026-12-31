@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
 import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
@@ -57,6 +57,44 @@ function line(points, w, h, max) {
   return points.map((v, i) => `${(i / (points.length - 1)) * w},${h - (v / max) * h}`).join(" ");
 }
 
+// Real-check latency sparkline: only ok, non-cold-start checks with a
+// latency enter the line; failed checks are red ticks on the baseline.
+// Fewer than two usable points is shown honestly, never drawn fake.
+function MonitorSparkline({ checks }) {
+  if (!checks) return <div className="sparkline-empty muted small">Loading check history…</div>;
+  const usable = checks.filter((c) => c.ok && !c.cold_start && c.latency_ms != null);
+  if (usable.length < 2) {
+    return <div className="sparkline-empty muted small">Not enough check data for a trend yet ({usable.length} usable check{usable.length === 1 ? "" : "s"}).</div>;
+  }
+  const w = 260, h = 36;
+  const max = Math.max(...usable.map((c) => c.latency_ms)) * 1.15 || 1;
+  const failed = checks.filter((c) => !c.ok);
+  return (
+    <svg className="sparkline" viewBox={`0 0 ${w} ${h}`} role="img"
+      aria-label={`Latency trend from ${usable.length} real checks, latest ${usable[usable.length - 1].latency_ms}ms`}>
+      <polyline points={line(usable.map((c) => c.latency_ms), w, h - 4, max)} className="sparkline-line" />
+      {failed.map((c, i) => (
+        <line key={i} x1={(checks.indexOf(c) / Math.max(1, checks.length - 1)) * w}
+          x2={(checks.indexOf(c) / Math.max(1, checks.length - 1)) * w}
+          y1={h - 7} y2={h} className="sparkline-fail" />
+      ))}
+    </svg>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading project data">
+      <div className="skeleton skeleton-title" />
+      <section className="kpi-row" aria-hidden="true">
+        {[0, 1, 2, 3].map((i) => <div key={i} className="card kpi skeleton-card" />)}
+      </section>
+      <div className="card skeleton-card skeleton-chart" aria-hidden="true" />
+      <p className="muted small">Loading real project data…</p>
+    </div>
+  );
+}
+
 export default function App() {
   const viewFromHash = () => {
     const slug = window.location.hash.replace(/^#\/?/, "");
@@ -80,6 +118,8 @@ export default function App() {
   const [deployments, setDeployments] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [checksByMonitor, setChecksByMonitor] = useState({});
   const [selectedIncidentId, setSelectedIncidentId] = useState(null);
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
@@ -93,12 +133,23 @@ export default function App() {
     setProjects(body.projects);
     setSelectedId((cur) => (cur && body.projects.some((p) => p.id === cur) ? cur : body.projects[0]?.id || null));
   }, []);
+  // Guard against out-of-order responses when switching projects fast:
+  // only the latest selection may write detail/monitors/deployments, so
+  // e.g. the land project can never show another project's deployments.
+  const detailRequest = useRef(0);
   const loadDetail = useCallback(async (id) => {
-    if (!id) { setDetail(null); setMonitors([]); setIncidents([]); setDeployments([]); return; }
-    const [project, m, i, d] = await Promise.all([
-      api.getProject(id), api.listMonitors(id), api.listIncidents(id), api.listDeployments(id),
-    ]);
-    setDetail(project); setMonitors(m.monitors); setIncidents(i.incidents); setDeployments(d.deployments);
+    const requestId = ++detailRequest.current;
+    if (!id) { setDetail(null); setMonitors([]); setIncidents([]); setDeployments([]); setDetailLoading(false); return; }
+    setDetailLoading(true);
+    try {
+      const [project, m, i, d] = await Promise.all([
+        api.getProject(id), api.listMonitors(id), api.listIncidents(id), api.listDeployments(id),
+      ]);
+      if (detailRequest.current !== requestId) return;
+      setDetail(project); setMonitors(m.monitors); setIncidents(i.incidents); setDeployments(d.deployments);
+    } finally {
+      if (detailRequest.current === requestId) setDetailLoading(false);
+    }
   }, []);
   const refresh = useCallback(async () => {
     setError("");
@@ -110,8 +161,23 @@ export default function App() {
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     setSelectedIncidentId(null); setHighlightedPaths([]); setSelectedDeployment(null);
+    // Clear the previous project's data immediately: showing its
+    // deployments/monitors under the newly selected project (the land
+    // table bug) is worse than a brief skeleton.
+    setDetail(null); setMonitors([]); setIncidents([]); setDeployments([]); setChecksByMonitor({});
     if (selectedId) loadDetail(selectedId).catch((err) => setError(err.message));
   }, [selectedId, loadDetail]);
+  // Sparkline data: real checks per monitor for the selected range.
+  useEffect(() => {
+    if (!monitors.length) return;
+    let cancelled = false;
+    monitors.forEach((m) => {
+      api.listChecks(m.id, range)
+        .then((body) => { if (!cancelled) setChecksByMonitor((cur) => ({ ...cur, [m.id]: body.checks })); })
+        .catch(() => { if (!cancelled) setChecksByMonitor((cur) => ({ ...cur, [m.id]: [] })); });
+    });
+    return () => { cancelled = true; };
+  }, [monitors, range]);
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -128,7 +194,8 @@ export default function App() {
   // Honest state: no regular check has run yet (health unknown / no
   // uptime) is "not checked yet", never "healthy/operational".
   const notCheckedYet = !health || health.state === "unknown" || health.uptime_24h == null;
-  const statusLabel = openIncidents.length > 0 ? "Incident Open"
+  const statusLabel = loading || detailLoading ? "Loading…"
+    : openIncidents.length > 0 ? "Incident Open"
     : notCheckedYet ? "Not checked yet" : "All Systems Operational";
   const selectedIncident = incidents.find((i) => i.id === selectedIncidentId) || null;
   const searchHits = useMemo(() => {
@@ -223,7 +290,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">D</span>
-          <div><strong>DeployWatch</strong><span>Powered by CodeSense engine</span></div>
+          <div className="brand-text"><strong className="truncate">DeployWatch</strong><span className="truncate">Powered by CodeSense engine</span></div>
           <span className="brand-chevron" aria-hidden="true">⌄</span>
         </div>
         <label className="project-switcher">
@@ -265,7 +332,7 @@ export default function App() {
               <button key={p.id} type="button" className={p.id === selectedId ? "workspace-item active" : "workspace-item"}
                 onClick={() => setSelectedId(p.id)}>
                 <i className={`dot ${p.health?.state === "up" ? "dot-green" : p.health?.state === "down" ? "dot-red" : "dot-grey"}`} />
-                {p.name}
+                <span className="truncate" title={p.name}>{p.name}</span>
               </button>
             ))}
         </div>
@@ -273,7 +340,7 @@ export default function App() {
           <div className="systems-card">
             <span className={openIncidents.length > 0 ? "dot dot-red" : notCheckedYet ? "dot dot-grey" : "dot dot-green"} />
             <div><strong>{statusLabel}</strong>
-              <span className="muted small">{notCheckedYet ? "Health unknown until a check runs" : `Uptime ${fmtPct(health?.uptime_24h)} · median ${fmtMs(health?.latency_median_ms)}`}</span></div>
+              <span className="muted small">{loading || detailLoading ? "Loading real check data…" : notCheckedYet ? "Health unknown until a check runs" : `Uptime ${fmtPct(health?.uptime_24h)} · median ${fmtMs(health?.latency_median_ms)}`}</span></div>
           </div>
           <div className="profile-row">
             <span className="avatar" aria-hidden="true">D</span>
@@ -289,8 +356,9 @@ export default function App() {
             <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range" className="range-select">
               <option value="24h">Last 24 hours</option>
               <option value="7d">Last 7 days</option>
+              <option value="30d">Last 30 days</option>
             </select>
-            <button type="button" className="ghost" onClick={() => setView("issues")}>View logs</button>
+            <button type="button" className="ghost" onClick={() => setView("issues")}>View issues</button>
             <button type="button" className="white-btn" onClick={refresh}>↻ Refresh</button>
             <button type="button" className="icon-btn" aria-label={`Issues${openIncidents.length ? `, ${openIncidents.length} open` : ""}`} onClick={() => setView("issues")}>
               🔔{openIncidents.length > 0 && <span className="bell-badge">{openIncidents.length}</span>}
@@ -301,7 +369,6 @@ export default function App() {
 
         <main className="content">
           {error && <div className="banner banner-error" role="alert">{error} <button type="button" className="link-btn" onClick={() => setError("")}>Dismiss</button></div>}
-          {loading && <p className="muted">Loading projects…</p>}
 
           {view === "not-found" && (
             <section className="card"><h1 className="page-title">Page not found</h1>
@@ -309,7 +376,11 @@ export default function App() {
               <button type="button" className="ghost" onClick={() => setView("overview")}>Go to overview</button>
             </section>
           )}
-          {view === "overview" && (
+          {view === "overview" && (loading || detailLoading || (!detail && (projects || []).length > 0)) && !error && <OverviewSkeleton />}
+          {view === "overview" && !loading && !detailLoading && !detail && (projects || []).length === 0 && !error && (
+            <section className="card"><p className="muted">No projects are available yet.</p></section>
+          )}
+          {view === "overview" && detail && !detailLoading && (
             <>
               <div className="overview-grid">
                 <div className="overview-left">
@@ -371,6 +442,7 @@ export default function App() {
                             <span>Median {fmtMs(health?.latency_median_ms)}</span>
                             <span>p95 {fmtMs(health?.latency_p95_ms)}</span>
                           </div>
+                          <MonitorSparkline checks={checksByMonitor[m.id]} />
                           <div className="muted small">{nextCheckLabel(m.last_checked_at)} · last checked {fmtTime(m.last_checked_at)}</div>
                         </li>
                       ))}</ul>}

@@ -37,6 +37,7 @@ export const api = {
   listMonitors: (id) => request(`/projects/${id}/monitors`),
   listIncidents: (id) => request(`/projects/${id}/incidents`),
   listDeployments: (id) => request(`/projects/${id}/deployments`),
+  listChecks: (monitorId, range) => request(`/monitors/${monitorId}/checks?range=${range}`),
   getTimeline: (id, range) => request(`/projects/${id}/timeline?range=${range}`),
   // Investigation read: latest result, or 404 when none is available yet.
   getInvestigation: (incidentId) => request(`/incidents/${incidentId}/investigation`),
