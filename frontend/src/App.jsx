@@ -72,7 +72,9 @@ function MonitorSparkline({ checks }) {
   return (
     <svg className="sparkline" viewBox={`0 0 ${w} ${h}`} role="img"
       aria-label={`Latency trend from ${usable.length} real checks, latest ${usable[usable.length - 1].latency_ms}ms`}>
+      <polygon points={`0,${h} ${line(usable.map((c) => c.latency_ms), w, h - 4, max)} ${w},${h}`} className="sparkline-area" />
       <polyline points={line(usable.map((c) => c.latency_ms), w, h - 4, max)} className="sparkline-line" />
+      <circle cx={w} cy={h - 4 - (usable[usable.length - 1].latency_ms / max) * (h - 4)} r="2.6" className="sparkline-dot" />
       {failed.map((c, i) => (
         <line key={i} x1={(checks.indexOf(c) / Math.max(1, checks.length - 1)) * w}
           x2={(checks.indexOf(c) / Math.max(1, checks.length - 1)) * w}
@@ -313,7 +315,7 @@ export default function App() {
               <ul className="search-hits">
                 {searchHits.map(([kind, label, target], i) => (
                   <li key={i}><button type="button" onClick={() => { setView(target); setQuery(""); }}>
-                    <span className="muted small">{kind}</span> {label}</button></li>
+                    <span className="search-kind">{kind}</span><span className="truncate">{label}</span></button></li>
                 ))}
               </ul>
             )}
