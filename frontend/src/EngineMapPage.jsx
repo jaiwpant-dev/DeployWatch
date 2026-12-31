@@ -37,6 +37,15 @@ export default function EngineMapPage({ project = null }) {
   }, [project]);
 
   if (!project) return <p className="muted">Select a project to view its code map.</p>;
+  // URL-only website monitors have no imported repository to map.
+  if (!project.repository_id || !project.github_owner || !project.github_repo) {
+    return (
+      <p className="muted">
+        No repository is connected to {project.name}, so there is no code map.
+        This project is monitored by website checks of {project.production_url} only.
+      </p>
+    );
+  }
 
   return (
     <section className="engine-map">

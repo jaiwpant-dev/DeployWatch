@@ -57,7 +57,13 @@ def ensure_project_snapshot(project) -> ImportResult:
     take both the snapshot and its metadata sidecar, so re-import is
     driven from ``github_owner`` / ``github_repo`` /
     ``imported_commit_sha`` / ``repository_id`` stored on the row.
+    URL-only projects (null GitHub fields) have no snapshot to
+    restore; that is an honest import failure, not a crash.
     """
+    if not project.github_owner or not project.github_repo:
+        raise RepositoryImportError(
+            "URL-only project has no GitHub repository to import."
+        )
     result = engine_importer.ensure_snapshot(
         project.github_owner,
         project.github_repo,

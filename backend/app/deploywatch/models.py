@@ -34,21 +34,65 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+class User(Base):
+    """Registered user (email/password, Phase 1 login).
+
+    Only a scrypt password hash is stored, never the password (see
+    app/core/auth.py). Email is stored normalized (strip + lower) and
+    is unique. Alembic 0005 creates the table in production;
+    ``create_all`` adds it locally (new table only).
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    projects: Mapped[list[Project]] = relationship(back_populates="owner")
+
+
 class Project(Base):
     __tablename__ = "projects"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200))
-    github_owner: Mapped[str] = mapped_column(String(100))
-    github_repo: Mapped[str] = mapped_column(String(100))
-    # Placeholder until the engine import creates the repository record;
-    # the engine hook fills imported_commit_sha (and may replace this id).
-    repository_id: Mapped[str] = mapped_column(String(36), default=_uuid)
+    # Null owner = the pre-login demo/admin projects: publicly readable,
+    # writable only with the access key. A set owner is the registered
+    # user who added the project and may delete it (and only it).
+    owner_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", name="fk_projects_owner_id_users"),
+        nullable=True,
+        index=True,
+    )
+    # Null for URL-only projects a user adds without a GitHub repo;
+    # engine/investigation paths must treat null as "no repository".
+    github_owner: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    github_repo: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Set from the engine import's snapshot record for GitHub-backed
+    # projects. Null for URL-only projects, which have no repository
+    # snapshot (and no placeholder id pretending otherwise).
+    repository_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     production_url: Mapped[str] = mapped_column(String(500))
     imported_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
+    owner: Mapped[User | None] = relationship(back_populates="projects")
     monitors: Mapped[list[Monitor]] = relationship(back_populates="project")
+
+    @property
+    def owner_email(self) -> str | None:
+        """Alert recipient seam: owner's email, never exposed publicly."""
+        if self.owner is not None:
+            return self.owner.email
+        return getattr(self, "_owner_email_override", None)
+
+    @owner_email.setter
+    def owner_email(self, value: str | None) -> None:
+        # Test/legacy seam only; production reads through the owner row.
+        self._owner_email_override = value
+
     deployments: Mapped[list[Deployment]] = relationship(back_populates="project")
 
 

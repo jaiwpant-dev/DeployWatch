@@ -5,6 +5,7 @@ import tempfile
 _tmp = tempfile.mkdtemp(prefix="deploywatch-tests-")
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["DEPLOYWATCH_CRON_SECRET"] = "test-cron-secret"
+os.environ["DEPLOYWATCH_AUTH_SECRET"] = "test-auth-secret-at-least-32-chars-long"
 os.environ.pop("DEPLOYWATCH_ACCESS_KEY", None)
 os.environ.pop("ACCESS_KEY", None)
 os.environ.pop("DEPLOYWATCH_PUBLIC_ACCESS", None)

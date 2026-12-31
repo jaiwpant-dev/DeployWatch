@@ -2,9 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, Field, field_validator
+
+# Deliberately simple (no email-validator dependency): one @, no
+# whitespace, a dotted domain. Deliverability is not verified in
+# Phase 1; this only rejects obvious non-emails.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _normalized_email(value: str) -> str:
+    value = value.strip().lower()
+    if not _EMAIL_RE.match(value):
+        raise ValueError("must be a valid email address")
+    return value
 
 
 def iso(value: datetime | None) -> str | None:
@@ -38,6 +51,48 @@ class ProjectUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     production_url: str | None = Field(default=None, min_length=1, max_length=500)
+
+
+class AuthRegister(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    # Upper bound caps scrypt input size; lower bound is the Phase 1
+    # password policy (no composition rules, length only).
+    password: str = Field(min_length=10, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _normalized_email(value)
+
+
+class AuthLogin(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    # No min_length here: a short candidate is simply a wrong
+    # password (401), not a validation hint about the policy.
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return _normalized_email(value)
+
+
+class MyProjectCreate(BaseModel):
+    """Add-own-URL payload: a name and the public site to monitor."""
+
+    name: str = Field(min_length=1, max_length=200)
+    # 500 matches projects.production_url, which stores the same URL.
+    url: str = Field(min_length=1, max_length=500)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        return _nonblank(value)
+
+    @field_validator("url")
+    @classmethod
+    def _strip_url(cls, value: str) -> str:
+        return _nonblank(value)
 
 
 class MonitorCreate(BaseModel):

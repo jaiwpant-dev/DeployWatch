@@ -32,3 +32,20 @@ def test_cors_defaults_to_local_dashboard(monkeypatch: pytest.MonkeyPatch) -> No
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     )
+
+
+def test_auth_secret_and_ttl_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEPLOYWATCH_AUTH_SECRET", "x" * 40)
+    monkeypatch.setenv("DEPLOYWATCH_AUTH_TOKEN_TTL_SECONDS", "3600")
+    settings = Settings.from_env()
+    assert settings.auth_secret == "x" * 40
+    assert settings.auth_token_ttl_seconds == 3600
+
+
+def test_auth_defaults_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEPLOYWATCH_AUTH_SECRET", raising=False)
+    monkeypatch.delenv("DEPLOYWATCH_AUTH_TOKEN_TTL_SECONDS", raising=False)
+    settings = Settings.from_env()
+    # No code-default secret: auth endpoints 503 until env provides one.
+    assert settings.auth_secret is None
+    assert settings.auth_token_ttl_seconds == 86_400

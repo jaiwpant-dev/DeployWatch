@@ -53,3 +53,20 @@ services:
       # Optional LLM provider key for investigation explanations (secret).
       - key: LLM_API_KEY
         sync: false
+      - key: LLM_MODEL
+        sync: false
+      # User-account login signing secret, >=32 chars (secret). Without
+      # it /auth and /me return 503; the public demo keeps working.
+      - key: DEPLOYWATCH_AUTH_SECRET
+        sync: false
+      # Email alerts (free SMTP on an unblocked port, e.g. 2525).
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false

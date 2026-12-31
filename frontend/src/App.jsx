@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api.js";
+import { api, clearToken, getToken } from "./api.js";
+import AccountPanel from "./AccountPanel.jsx";
+import { HealthGraph, LatencyStats } from "./HealthGraph.jsx";
 import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
@@ -16,6 +18,7 @@ const NAV = [
   ["deployments", "Deployments", "➤"],
   ["issues", "Issues", "◎"],
   ["repository", "Repository", "⑃"],
+  ["account", "My Websites", "▣"],
 ];
 
 function fmtTime(v) {
@@ -34,6 +37,11 @@ function ago(v) {
 const shortSha = (s) => (s ? s.slice(0, 7) : "—");
 const fmtMs = (v) => (v == null ? "—" : `${v}ms`);
 const fmtPct = (v) => (v == null ? "no data" : `${v}%`);
+// URL-only projects (added by a signed-in user) have no repository;
+// never render "null/null" for them.
+const repoLabel = (p) => (p?.github_owner && p?.github_repo
+  ? `${p.github_owner}/${p.github_repo}`
+  : p?.production_url || "Website monitor");
 // Checker cadence is every 5 minutes; this is an expectation from the
 // last real check, not a promise — overdue is shown honestly.
 function nextCheckLabel(v) {
@@ -51,37 +59,6 @@ function StateBadge({ state }) {
 function SmokeBadge({ status }) {
   const label = { passed: "smoke passed", failed: "smoke failed", pending: "smoke pending" }[status] || status;
   return <span className={`badge badge-smoke-${status}`}>{label}</span>;
-}
-
-function line(points, w, h, max) {
-  return points.map((v, i) => `${(i / (points.length - 1)) * w},${h - (v / max) * h}`).join(" ");
-}
-
-// Real-check latency sparkline: only ok, non-cold-start checks with a
-// latency enter the line; failed checks are red ticks on the baseline.
-// Fewer than two usable points is shown honestly, never drawn fake.
-function MonitorSparkline({ checks }) {
-  if (!checks) return <div className="sparkline-empty muted small">Loading check history…</div>;
-  const usable = checks.filter((c) => c.ok && !c.cold_start && c.latency_ms != null);
-  if (usable.length < 2) {
-    return <div className="sparkline-empty muted small">Not enough check data for a trend yet ({usable.length} usable check{usable.length === 1 ? "" : "s"}).</div>;
-  }
-  const w = 260, h = 36;
-  const max = Math.max(...usable.map((c) => c.latency_ms)) * 1.15 || 1;
-  const failed = checks.filter((c) => !c.ok);
-  return (
-    <svg className="sparkline" viewBox={`0 0 ${w} ${h}`} role="img"
-      aria-label={`Latency trend from ${usable.length} real checks, latest ${usable[usable.length - 1].latency_ms}ms`}>
-      <polygon points={`0,${h} ${line(usable.map((c) => c.latency_ms), w, h - 4, max)} ${w},${h}`} className="sparkline-area" />
-      <polyline points={line(usable.map((c) => c.latency_ms), w, h - 4, max)} className="sparkline-line" />
-      <circle cx={w} cy={h - 4 - (usable[usable.length - 1].latency_ms / max) * (h - 4)} r="2.6" className="sparkline-dot" />
-      {failed.map((c, i) => (
-        <line key={i} x1={(checks.indexOf(c) / Math.max(1, checks.length - 1)) * w}
-          x2={(checks.indexOf(c) / Math.max(1, checks.length - 1)) * w}
-          y1={h - 7} y2={h} className="sparkline-fail" />
-      ))}
-    </svg>
-  );
 }
 
 function OverviewSkeleton() {
@@ -127,6 +104,18 @@ export default function App() {
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
   const [query, setQuery] = useState("");
+  const [user, setUser] = useState(null);
+  // Restore a saved session: token in localStorage -> GET /auth/me.
+  // Only a definite 401 clears the token; a network/cold-start error
+  // keeps it so opening My Websites can retry instead of logging out.
+  useEffect(() => {
+    if (!getToken()) return;
+    let cancelled = false;
+    api.me()
+      .then((body) => { if (!cancelled) setUser(body.user); })
+      .catch((err) => { if (!cancelled && err?.status === 401) clearToken(); });
+    return () => { cancelled = true; };
+  }, []);
   const [range, setRange] = useState("24h");
   const [, setNowTick] = useState(0);
   useEffect(() => { const t = setInterval(() => setNowTick((v) => v + 1), 30000); return () => clearInterval(t); }, []);
@@ -196,6 +185,7 @@ export default function App() {
   }, [query, selectedIncidentId]);
 
 
+  const rangeLabel = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" }[range] || "selected range";
   const health = detail?.health;
   const openIncidents = incidents.filter((i) => !i.closed_at);
   // Honest state: no regular check has run yet (health unknown / no
@@ -362,7 +352,23 @@ export default function App() {
               <span className="muted small">{loading || detailLoading ? "Loading real check data…" : notCheckedYet ? "Health unknown until a check runs" : `Uptime ${fmtPct(health?.uptime_24h)} · median ${fmtMs(health?.latency_median_ms)}`}</span></div>
           </div>
           <div className="profile-row">
-            <div><strong>DeployWatch workspace</strong><span className="muted small">Read-only dashboard</span></div>
+            {user ? (
+              <>
+                <div className="profile-main">
+                  <strong className="truncate" title={user.email}>{user.email}</strong>
+                  <span className="muted small">Your websites</span>
+                </div>
+                <button type="button" className="link-btn" onClick={() => setView("account")}>Manage</button>
+              </>
+            ) : (
+              <>
+                <div className="profile-main">
+                  <strong>Monitor your website</strong>
+                  <span className="muted small">Free account, checks every 5 minutes</span>
+                </div>
+                <button type="button" className="ghost" onClick={() => setView("account")}>Sign in</button>
+              </>
+            )}
           </div>
         </div>
       </aside>
@@ -378,6 +384,10 @@ export default function App() {
             </select>
             <button type="button" className="ghost" onClick={() => setView("issues")}>View issues</button>
             <button type="button" className="white-btn" onClick={refresh}>↻ Refresh</button>
+            <button type="button" className="ghost account-btn" onClick={() => setView("account")}
+              title={user ? `Signed in as ${user.email}` : "Sign in to monitor your own website"}>
+              {user ? <span className="truncate">{user.email}</span> : "Sign in"}
+            </button>
             <button type="button" className="icon-btn" title={totalOpenIncidents > 0 ? `${totalOpenIncidents} open incident${totalOpenIncidents === 1 ? "" : "s"} across all projects` : "No open incidents"}
               aria-label={totalOpenIncidents > 0 ? `Issues, ${totalOpenIncidents} open across all projects` : "Issues, no open incidents"} onClick={openBell}>
               🔔{totalOpenIncidents > 0 && <span className="bell-badge">{totalOpenIncidents}</span>}
@@ -435,8 +445,14 @@ export default function App() {
                 <section className="card map-card">
                   <div className="card-head"><div><h3>Code Maps</h3>
                     <p className="muted small">Real dependency map from the imported repository.</p></div></div>
-                  <p className="muted">{detail ? `${detail.github_owner}/${detail.github_repo}` : "Select a project first."}</p>
-                  <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
+                  {detail?.github_owner && detail?.github_repo ? (
+                    <>
+                      <p className="muted">{repoLabel(detail)}</p>
+                      <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
+                    </>
+                  ) : (
+                    <p className="muted">No repository is connected to this website monitor, so there is no code map. Health and latency below come from real checks of {detail?.production_url || "the site"}.</p>
+                  )}
                 </section>
               </div>
 
@@ -455,16 +471,12 @@ export default function App() {
                               <strong>{m.name}</strong></span>
                             <StateBadge state={m.current_state} />
                           </div>
-                          <div className="monitor-stats muted small">
-                            <span>Uptime {fmtPct(health?.uptime_24h)}</span>
-                            <span>Median {fmtMs(health?.latency_median_ms)}</span>
-                            <span>p95 {fmtMs(health?.latency_p95_ms)}</span>
-                          </div>
-                          <MonitorSparkline checks={checksByMonitor[m.id]} />
+                          <HealthGraph checks={checksByMonitor[m.id]} rangeLabel={rangeLabel} />
+                          <LatencyStats checks={checksByMonitor[m.id]} />
                           <div className="muted small">{nextCheckLabel(m.last_checked_at)} · last checked {fmtTime(m.last_checked_at)}</div>
                         </li>
                       ))}</ul>}
-                    <p className="muted small">Uptime and latency are project-level, from real checks only.</p>
+                    <p className="muted small">Health line and latency are per monitor, from real checks in the {rangeLabel} only. Grey means no check data — never assumed healthy.</p>
                   </section>
                 </div>
               )}
@@ -538,7 +550,7 @@ export default function App() {
                       <li key={p.id}><button type="button" className={p.id === selectedId ? "project active" : "project"}
                         onClick={() => { setSelectedId(p.id); window.scrollTo({ top: 0 }); }}>
                         <span className="project-name">{p.name}</span>
-                        <span className="project-meta">{p.github_owner}/{p.github_repo}</span>
+                        <span className="project-meta">{repoLabel(p)}</span>
                         <StateBadge state={p.health?.state} /></button></li>
                     ))}
                   </ul>
@@ -561,7 +573,7 @@ export default function App() {
                     <li key={p.id}><button type="button" className={p.id === selectedId ? "project active" : "project"}
                       onClick={() => { setSelectedId(p.id); window.scrollTo({ top: 0 }); }}>
                       <span className="project-name">{p.name}</span>
-                      <span className="project-meta">{p.github_owner}/{p.github_repo}</span>
+                      <span className="project-meta">{repoLabel(p)}</span>
                       <StateBadge state={p.health?.state} /></button></li>
                   ))}
                 </ul>
@@ -611,16 +623,30 @@ export default function App() {
               <h1 className="page-title">Repository</h1>
               {detail ? (
                 <section className="card">
-                  <div className="card-head"><h3>{detail.github_owner}/{detail.github_repo}</h3><StateBadge state={health?.state} /></div>
+                  <div className="card-head"><h3>{repoLabel(detail)}</h3><StateBadge state={health?.state} /></div>
                   <ul className="rows">
                     <li><span>Production URL</span><a href={detail.production_url} target="_blank" rel="noreferrer">{detail.production_url}</a></li>
                     <li><span>Imported commit</span><code>{shortSha(detail.imported_commit_sha)}</code></li>
                     <li><span>Latest deployment</span><code>{shortSha(detail.latest_deployment?.commit_sha)}</code></li>
                     <li><span>Monitors</span><strong>{monitors.length}</strong></li>
                   </ul>
-                  <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
+                  {detail.github_owner && detail.github_repo
+                    ? <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
+                    : <p className="muted small">This is a website monitor without a connected repository.</p>}
                 </section>
               ) : <section className="card"><p className="muted">No project selected yet.</p></section>}
+            </>
+          )}
+
+          {view === "account" && (
+            <>
+              <h1 className="page-title">My Websites</h1>
+              <AccountPanel
+                user={user}
+                onAuthChange={setUser}
+                onProjectsChanged={refresh}
+                onOpenProject={(id) => { setSelectedId(id); setView("overview"); refresh(); }}
+              />
             </>
           )}
 

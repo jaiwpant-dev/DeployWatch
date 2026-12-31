@@ -18,6 +18,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.auth.routes import router as auth_router
 from app.core.config import settings
 from app.core.db import init_db
 from app.core.errors import register_error_handlers
@@ -60,7 +61,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "X-Access-Key"],
+    allow_headers=["Content-Type", "X-Access-Key", "Authorization"],
 )
 
 # Core handlers cover ApiError, validation errors, and HTTP errors with
@@ -103,21 +104,40 @@ async def handle_unexpected_error(_: Request, exc: Exception) -> JSONResponse:
 # Simple per-IP rate limit on write/import/investigate paths (M1) and
 # security headers on every response (M3). In-process state is fine for
 # the single-instance free-tier deployment; revisit if workers scale.
+# Buckets are per surface (admin writes / auth / user projects) so
+# login spam cannot consume the project-write budget or vice versa;
+# failed logins additionally throttle per account in app/auth/routes.py.
 _WRITE_PATHS = ("/projects", "/engine/import", "/incidents/")
-_hits: dict[str, deque] = defaultdict(deque)
+_RATE_LIMITS = {"write": 120, "auth": 60, "me": 120}
+_hits: dict[tuple[str, str], deque] = defaultdict(deque)
 RATE_LIMIT = 120
 RATE_WINDOW_SECONDS = 60.0
 
 
+def _rate_limit_group(path: str) -> str | None:
+    if path.startswith("/auth/"):
+        return "auth"
+    if path.startswith("/me/"):
+        return "me"
+    if path.startswith(_WRITE_PATHS):
+        return "write"
+    return None
+
+
 @app.middleware("http")
 async def guardrails(request: Request, call_next):
-    if request.method in ("POST", "PATCH", "DELETE") and request.url.path.startswith(_WRITE_PATHS):
+    group = (
+        _rate_limit_group(request.url.path)
+        if request.method in ("POST", "PATCH", "DELETE")
+        else None
+    )
+    if group is not None:
         client = request.client.host if request.client else "unknown"
         now = time.monotonic()
-        bucket = _hits[client]
+        bucket = _hits[(client, group)]
         while bucket and now - bucket[0] > RATE_WINDOW_SECONDS:
             bucket.popleft()
-        if len(bucket) >= RATE_LIMIT:
+        if len(bucket) >= _RATE_LIMITS[group]:
             return _envelope(429, "rate_limited", "Too many write requests; retry shortly.")
         bucket.append(now)
     response = await call_next(request)
@@ -129,6 +149,7 @@ async def guardrails(request: Request, call_next):
 
 
 app.include_router(deploywatch_router)
+app.include_router(auth_router)
 app.include_router(engine_router)
 # Investigation service: correlation + cited evidence per contract.
 app.include_router(investigation_router)

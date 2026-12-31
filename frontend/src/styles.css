@@ -272,3 +272,48 @@ body{font-size:14px;-webkit-font-smoothing:antialiased;text-rendering:optimizeLe
 @media (max-width:1100px){.overview-grid,.chart-monitors-grid{grid-template-columns:1fr}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:860px){.shell{grid-template-columns:1fr}.sidebar{position:static;height:auto;overflow:visible;flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.brand{flex:1 1 auto}.project-switcher{flex:1 1 220px}.sidebar-search{flex:1 1 100%;order:4}.sidebar nav{display:flex;flex-wrap:wrap;order:5}.workspace{display:none}.sidebar-foot{display:none}.search-hits{width:min(420px,calc(100vw - 28px))}.topbar{height:auto;padding:12px 16px;flex-wrap:wrap}.top-actions{margin-left:0;flex-wrap:wrap}.content{padding:18px 14px}}
 @media (max-width:560px){.kpi-row{grid-template-columns:1fr}.monitor-stats{grid-template-columns:1fr}.welcome-row{flex-direction:column}.top-actions>*{flex:1 1 auto}.top-actions .icon-btn{flex:none}.chart-head{flex-wrap:wrap;gap:10px}.deploy-table{min-width:640px}}
+
+/* Accounts + health line + latency stats: same flat black/mint
+   identity. No glow, no gradients, no glass; mint means up/primary,
+   red means down, grey means unknown or no data. */
+.health-graph{display:grid;gap:6px;min-width:0}
+.health-line{width:100%;height:72px;display:block;background:#000;border:1px solid var(--border);border-radius:8px}
+.health-rail{stroke:#262626;stroke-width:1}
+.health-gap{fill:#1c1c1c}
+.health-seg-up{fill:none;stroke:var(--mint);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.health-seg-down{fill:none;stroke:var(--red);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.health-seg-unknown{fill:none;stroke:#737373;stroke-width:1.6;stroke-dasharray:5 4;stroke-linecap:round}
+.health-dot-up{fill:var(--mint-bright);stroke:#000;stroke-width:1.2}
+.health-dot-down{fill:var(--red);stroke:#000;stroke-width:1.2}
+.health-graph-empty{padding:10px 0}
+.health-legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.legend-swatch{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.legend-up{background:var(--mint)}
+.legend-down{background:var(--red)}
+.legend-unknown{background:#737373}
+.health-legend-note{margin-left:auto}
+.health-axis{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.latency-stats{display:grid;gap:6px}
+.latency-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.latency-stat{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;min-width:0}
+.latency-stat dt{color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em}
+.latency-stat dd{margin:2px 0 0;font-size:1rem;font-weight:600;color:#fff;white-space:nowrap}
+.account-stack{display:grid;gap:16px;max-width:760px}
+.account-card{max-width:760px}
+.auth-tabs{display:flex;gap:6px;margin-bottom:14px}
+.auth-tab{border:1px solid var(--border2);border-radius:999px;padding:6px 14px;color:var(--muted)}
+.auth-tab:hover{color:#fff}
+.auth-tab.active{background:var(--mint);border-color:var(--mint);color:#000;font-weight:600}
+.auth-form,.add-site-form{max-width:440px}
+.auth-form .primary,.add-site-form .primary{justify-self:start;min-width:160px}
+.my-sites li{align-items:flex-start}
+.my-site-main{display:grid;gap:3px;min-width:0;flex:1}
+.my-site-main a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.my-site-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ghost.danger{border-color:#450a0a;color:#f87171}
+.ghost.danger:hover{background:#1a0505}
+.account-btn{max-width:220px;min-width:0}
+.account-btn .truncate{max-width:190px}
+.profile-main{min-width:0;flex:1}
+.profile-row{gap:10px}
+@media (max-width:560px){.latency-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.health-legend-note{margin-left:0}.my-sites li{flex-wrap:wrap}.account-btn{display:none}}

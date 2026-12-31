@@ -19,6 +19,11 @@ Incidents open after 2 consecutive failures and close after 2
 consecutive successes. On opening, suspected_deployment_id is the
 project's latest deployment if it landed within the documented window
 (default 24h) before the incident opened — suspicion, never blame.
+
+On an open/close transition only (never per check, never for smoke
+checks), the project owner is emailed via deploywatch/alerts.py when
+the project carries an owner_email and SMTP is configured. Alerting
+runs after the incident commit and can never break checking.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.ssrf import UnsafeUrlError, validate_public_url
+from app.deploywatch import alerts
 from app.deploywatch.models import Check, Deployment, Incident, Monitor
 from app.deploywatch.schemas import iso
 
@@ -152,6 +158,7 @@ def run_monitor_check(
             monitor.consecutive_successes = 0
 
     opened = closed = False
+    transition_incident: Incident | None = None
     open_incident = db.scalar(
         select(Incident)
         .where(Incident.monitor_id == monitor.id, Incident.closed_at.is_(None))
@@ -172,15 +179,14 @@ def run_monitor_check(
             window = timedelta(hours=settings.suspected_deployment_window_hours)
             if checked_at - window <= deployed_at <= checked_at:
                 suspected_id = latest_deployment.id
-        db.add(
-            Incident(
-                monitor_id=monitor.id,
-                opened_at=checked_at,
-                suspected_deployment_id=suspected_id,
-                opening_check=_snapshot(check),
-                closing_check=None,
-            )
+        transition_incident = Incident(
+            monitor_id=monitor.id,
+            opened_at=checked_at,
+            suspected_deployment_id=suspected_id,
+            opening_check=_snapshot(check),
+            closing_check=None,
         )
+        db.add(transition_incident)
         opened = True
     elif (
         drive_incidents
@@ -190,10 +196,25 @@ def run_monitor_check(
     ):
         open_incident.closed_at = checked_at
         open_incident.closing_check = _snapshot(check)
+        transition_incident = open_incident
         closed = True
 
     db.commit()
     db.refresh(check)
+    if transition_incident is not None:
+        # Transition-only alert, after the commit: an SMTP failure (or a
+        # missing owner_email / unconfigured SMTP no-op) must never
+        # roll back or break the check that opened/closed the incident.
+        try:
+            alerts.send_incident_alert(
+                transition=alerts.OPENED if opened else alerts.CLOSED,
+                project=monitor.project,
+                monitor=monitor,
+                incident=transition_incident,
+                check=check,
+            )
+        except Exception:  # alerts already never raise; belt and braces
+            logger.warning("incident alert failed unexpectedly", exc_info=True)
     return check, opened, closed
 
 
