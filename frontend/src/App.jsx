@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, getAccessKey, setAccessKey } from "./api.js";
+import { api } from "./api.js";
 import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
@@ -16,7 +16,6 @@ const NAV = [
   ["deployments", "Deployments", "➤"],
   ["issues", "Issues", "◎"],
   ["repository", "Repository", "⑃"],
-  ["settings", "Settings", "⚙"],
 ];
 
 function fmtTime(v) {
@@ -70,9 +69,7 @@ export default function App() {
   const [incidents, setIncidents] = useState([]);
   const [deployments, setDeployments] = useState([]);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [selectedIncidentId, setSelectedIncidentId] = useState(null);
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
@@ -112,17 +109,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  async function act(action, success) {
-    if (busy) return;
-    setBusy(true);
-    setError(""); setNotice("");
-    try {
-      await action(); await loadProjects();
-      if (selectedId) await loadDetail(selectedId);
-      setNotice(success);
-    } catch (err) { setError(err.message); }
-    finally { setBusy(false); }
-  }
 
   const health = detail?.health;
   const openIncidents = incidents.filter((i) => !i.closed_at);
@@ -142,30 +128,11 @@ export default function App() {
     return hits.slice(0, 6);
   }, [query, projects, deployments, monitors]);
 
-  const addProjectForm = (
-    <form className="card form" onSubmit={(e) => {
-      e.preventDefault();
-      const form = e.currentTarget; const data = new FormData(form);
-      act(async () => {
-        const created = await api.createProject({
-          name: data.get("name"), github_url: data.get("github_url"), production_url: data.get("production_url"),
-        });
-        setSelectedId(created.id); form.reset();
-      }, "Project created.");
-    }}>
-      <h3>Add project</h3>
-      <label>Name<input name="name" required placeholder="DeployWatch" /></label>
-      <label>GitHub repository URL<input name="github_url" required placeholder="https://github.com/owner/repo" /></label>
-      <label>Production URL<input name="production_url" required placeholder="https://example.vercel.app" /></label>
-      <button type="submit" className="primary" disabled={busy}>{busy ? "Working…" : "Create project"}</button>
-      <p className="muted small">Repository import is synchronous and can take tens of seconds.</p>
-    </form>
-  );
 
   const monitorSection = detail && (
     <section className="card">
       <div className="card-head"><h3>Monitors</h3><span className="muted small">{monitors.length} configured · last check shown per monitor</span></div>
-      {monitors.length === 0 && <p className="muted">No monitors yet. Add one below — smoke checks need at least one monitor.</p>}
+      {monitors.length === 0 && <p className="muted">No monitors are configured for this project yet.</p>}
       <ul className="rows">
         {monitors.map((m) => (
           <li key={m.id}>
@@ -176,23 +143,6 @@ export default function App() {
           </li>
         ))}
       </ul>
-      <form className="form inline-form" onSubmit={(e) => {
-        e.preventDefault();
-        const form = e.currentTarget; const data = new FormData(form);
-        act(async () => {
-          await api.createMonitor(detail.id, {
-            name: data.get("name"), url: data.get("url"),
-            expected_status: Number(data.get("expected_status") || 200), keyword: data.get("keyword") || null,
-          });
-          form.reset();
-        }, "Monitor added.");
-      }}>
-        <label>Monitor name<input name="name" required placeholder="Homepage" /></label>
-        <label>URL<input name="url" required type="url" placeholder="https://example.vercel.app/health" /></label>
-        <label>Expected status<input name="expected_status" type="number" defaultValue={200} min={100} max={599} /></label>
-        <label>Keyword (optional)<input name="keyword" placeholder="ok" /></label>
-        <button type="submit" className="primary" disabled={busy}>{busy ? "Working…" : "Add monitor"}</button>
-      </form>
     </section>
   );
 
@@ -317,7 +267,6 @@ export default function App() {
 
         <main className="content">
           {error && <div className="banner banner-error" role="alert">{error} <button type="button" className="link-btn" onClick={() => setError("")}>Dismiss</button></div>}
-          {notice && <div className="banner banner-ok" role="status">{notice} <button type="button" className="link-btn" onClick={() => setNotice("")}>Dismiss</button></div>}
           {loading && <p className="muted">Loading projects…</p>}
 
           {view === "not-found" && (
@@ -374,7 +323,7 @@ export default function App() {
                   <div className="card-head"><h3>Monitors</h3>
                     <span className="muted small">{monitors.length} configured · uptime/latency from real checks</span></div>
                   {monitors.length === 0
-                    ? <p className="muted">No monitors yet. Add one on the Projects page.</p>
+                    ? <p className="muted">No monitors are configured for this project yet.</p>
                     : <ul className="rows">{monitors.map((m) => (
                       <li key={m.id}><span><i className={`dot ${m.current_state === "up" ? "dot-green" : m.current_state === "down" ? "dot-red" : "dot-grey"}`} />
                         <strong>{m.name}</strong> <span className="muted small">{m.url}</span></span>
@@ -386,7 +335,7 @@ export default function App() {
                 <section className="card">
                   <div className="card-head"><h3><span className="head-icon">➤</span> Recent Deployments</h3>
                     <button type="button" className="link-btn" onClick={() => setView("deployments")}>View all →</button></div>
-                  {deployments.length === 0 && <p className="muted">No deployments recorded yet — record one on the Deployments page or connect the GitHub webhook; nothing is shown until real data exists.</p>}
+                  {deployments.length === 0 && <p className="muted">No deployments recorded yet. Deployment history will appear here once real deployment data is available.</p>}
                   <ul className="recent-list">
                     {deployments.slice(0, 3).map((d) => (
                       <li key={d.id}>
@@ -434,7 +383,6 @@ export default function App() {
                 </section>
               </div>
 
-              {!detail && !loading && addProjectForm}
               {detail && (
                 <div className="project-switch card">
                   <div className="card-head"><h3>Projects</h3>
@@ -448,7 +396,6 @@ export default function App() {
                         <StateBadge state={p.health?.state} /></button></li>
                     ))}
                   </ul>
-                  {addProjectForm}
                 </div>
               )}
             </>
@@ -461,7 +408,7 @@ export default function App() {
                 <div className="card-head"><h3>All projects</h3>
                   <button type="button" className="ghost" onClick={refresh}>Refresh</button></div>
                 {(projects || []).length === 0 && !loading && (
-                  <p className="muted">No projects yet. Add your first project below — its repository is imported for the code map.</p>
+                  <p className="muted">No projects are available yet.</p>
                 )}
                 <ul className="project-list">
                   {(projects || []).map((p) => (
@@ -473,7 +420,6 @@ export default function App() {
                   ))}
                 </ul>
               </section>
-              {addProjectForm}
               {monitorSection}
             </>
           )}
@@ -499,23 +445,8 @@ export default function App() {
               <section className="card">
                 <div className="card-head"><h3>Deployment history</h3><span className="muted small">{deployments.length} recorded</span></div>
                 <p className="muted small">Smoke checks wait for the deployment to go live, then retry a bounded number of times. A failed smoke check is definite; an incident after a deployment is only suspected.</p>
-                {deployments.length === 0 && <p className="muted">No deployments recorded yet. Record the latest commit below, or connect the GitHub webhook.</p>}
+                {deployments.length === 0 && <p className="muted">No deployments recorded yet. Deployment history will appear here once real deployment data is available.</p>}
                 {deploymentList}
-                <form className="form inline-form" onSubmit={(e) => {
-                  e.preventDefault();
-                  const form = e.currentTarget; const data = new FormData(form);
-                  act(async () => {
-                    await api.recordDeployment(detail.id, {
-                      commit_sha: data.get("commit_sha"), branch: data.get("branch") || null, note: data.get("note") || null,
-                    });
-                    form.reset();
-                  }, "Deployment recorded. Smoke check scheduled — refresh shortly.");
-                }}>
-                  <label>Commit SHA<input name="commit_sha" required pattern="[0-9a-fA-F]{7,40}" title="7-40 hex characters" placeholder="Commit SHA" /></label>
-                  <input name="branch" placeholder="Branch (optional)" />
-                  <input name="note" placeholder="Note (optional)" />
-                  <button type="submit" className="primary" disabled={busy}>{busy ? "Working…" : "Record deployment"}</button>
-                </form>
               </section>
               {monitorSection}
             </>
@@ -525,7 +456,7 @@ export default function App() {
             <>
               <h1 className="page-title">Issues &amp; Investigation</h1>
               <p className="muted">Evidence is shown separately from AI hypotheses. A suspected deployment is a correlation, not blame.</p>
-              {detail ? incidentSection : <section className="card"><p className="muted">Create a project on Overview first.</p></section>}
+              {detail ? incidentSection : <section className="card"><p className="muted">Select a project to view its issues.</p></section>}
             </>
           )}
 
@@ -544,30 +475,9 @@ export default function App() {
                   <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
                 </section>
               ) : <section className="card"><p className="muted">No project selected yet.</p></section>}
-              {addProjectForm}
             </>
           )}
 
-          {view === "settings" && (
-            <>
-              <h1 className="page-title">Settings</h1>
-              <section className="card">
-                <div className="card-head"><h3>Workspace</h3></div>
-                <ul className="rows">
-                  <li><span>API base</span><code>{api.base}</code></li>
-                  <li><span>Access mode</span><strong>Public read-only demo — writes need the access key</strong></li>
-                  <li><span>Environment</span><strong>Production</strong></li>
-                </ul>
-                <form className="inline-form" onSubmit={(e) => { e.preventDefault(); setAccessKey(new FormData(e.target).get("access_key")?.trim() || ""); setNotice("Access key saved in this browser. Writes will use it."); }}>
-                  <label>Write access key
-                    <input name="access_key" type="password" autoComplete="off" defaultValue={getAccessKey()} placeholder="Paste the DeployWatch access key" />
-                  </label>
-                  <button type="submit" className="primary">Save key</button>
-                </form>
-                <p className="muted small">Reads are public. Creating, recording, investigating and deleting require this key; it is stored only in this browser and sent as a header. Hosting secrets stay in Render, Vercel and GitHub Actions.</p>
-              </section>
-            </>
-          )}
         </main>
       </div>
     </div>
