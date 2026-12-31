@@ -42,8 +42,10 @@ function shortSha(sha) {
 const NODE_FILL = { passed: "#2dd4bf", failed: "#f87171", pending: "#0d1626" };
 const NODE_STROKE = { passed: "#0f766e", failed: "#f87171", pending: "#fbbf24" };
 
-export default function DeploymentChart({ projectId, onSelectDeployment }) {
-  const [range, setRange] = useState("24h");
+export default function DeploymentChart({ projectId, onSelectDeployment, range: rangeProp, onRangeChange }) {
+  const [rangeState, setRangeState] = useState("24h");
+  const range = rangeProp || rangeState;
+  const setRange = (v) => { setRangeState(v); onRangeChange?.(v); };
   const [timeline, setTimeline] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -134,14 +136,14 @@ export default function DeploymentChart({ projectId, onSelectDeployment }) {
           </p>
         </div>
         <div className="chart-controls" role="group" aria-label="Timeline range">
-          {["24h", "7d"].map((value) => (
+          {[["24h","24H"],["7d","7D"]].map(([value,label]) => (
             <button
               key={value}
               type="button"
               className={range === value ? "" : "ghost"}
               onClick={() => setRange(value)}
             >
-              {value}
+              {label}
             </button>
           ))}
           <button type="button" className="ghost" onClick={load}>
