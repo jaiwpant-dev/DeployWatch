@@ -1,0 +1,362 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, clearToken, getToken, setToken } from "./api.js";
+
+// Account panel: sign in / create account, add your own website, and
+// manage the websites you monitor. Contract:
+//   POST /auth/register | /auth/login {email, password} -> {access_token, user}
+//   GET  /auth/me (Bearer) -> {user}
+//   POST /me/projects {name, url}; GET /me/projects -> {projects, limit}
+// The token lives in localStorage (see api.js); logout removes it.
+// Health for a new website is honestly "unknown" until its first
+// real check runs — nothing here invents a status.
+
+function friendlyError(err, fallback) {
+  if (err?.code === "auth_not_configured" || err?.status === 503) {
+    return "Accounts are not enabled on this deployment yet. The public dashboard still works; please try again later.";
+  }
+  if (err?.code === "email_taken") return "An account with this email already exists. Sign in instead.";
+  if (err?.code === "invalid_credentials") return "Email or password is incorrect.";
+  if (err?.code === "rate_limited" || err?.status === 429) {
+    return "Too many attempts. Please wait a few minutes and try again.";
+  }
+  if (err?.code === "duplicate_project") return "You already monitor this URL.";
+  if (err?.code === "project_limit_reached") {
+    return err.message || "You have reached the website limit for this account. Remove one before adding another.";
+  }
+  if (err?.code === "unsafe_url") {
+    return "That URL cannot be monitored. Use a public http(s) address — private, local and credential-bearing URLs are rejected.";
+  }
+  if (err?.status === 422) return err.message || fallback;
+  return err?.message || fallback;
+}
+
+function fmtTime(v) {
+  if (!v) return "—";
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+}
+
+function normalizeUrl(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) return null;
+    return parsed.toString().replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+}
+
+export default function AccountPanel({ user, onAuthChange, onOpenProject, onProjectsChanged }) {
+  const [mode, setMode] = useState("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const [mine, setMine] = useState(null);
+  const [limit, setLimit] = useState(null);
+  const [mineError, setMineError] = useState("");
+  const [siteName, setSiteName] = useState("");
+  const [siteUrl, setSiteUrl] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState("");
+  const [confirmRemoveId, setConfirmRemoveId] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
+
+  const signOut = useCallback((message = "") => {
+    clearToken();
+    setMine(null);
+    setLimit(null);
+    setPassword("");
+    setConfirmRemoveId(null);
+    onAuthChange(null);
+    if (message) setNotice(message);
+  }, [onAuthChange]);
+
+  // If a token survived a reload but the shell has not restored the
+  // user yet (or its restore hit a network error), retry here.
+  useEffect(() => {
+    if (user || !getToken()) return;
+    let cancelled = false;
+    api.me()
+      .then((body) => { if (!cancelled) onAuthChange(body.user); })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err?.status === 401) signOut("Your session has expired. Please sign in again.");
+      });
+    return () => { cancelled = true; };
+  }, [user, onAuthChange, signOut]);
+
+  const loadMine = useCallback(async () => {
+    setMineError("");
+    try {
+      const body = await api.listMyProjects();
+      setMine(body.projects || []);
+      setLimit(body.limit ?? null);
+    } catch (err) {
+      if (err?.status === 401) {
+        signOut("Your session has expired. Please sign in again.");
+        return;
+      }
+      setMine([]);
+      setMineError(friendlyError(err, "Could not load your websites. Please retry."));
+    }
+  }, [signOut]);
+
+  useEffect(() => {
+    if (user) loadMine();
+  }, [user, loadMine]);
+
+  async function submitAuth(event) {
+    event.preventDefault();
+    setAuthError("");
+    setNotice("");
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setAuthError("Enter a valid email address.");
+      return;
+    }
+    if (mode === "register" && password.length < 10) {
+      setAuthError("Password must be at least 10 characters.");
+      return;
+    }
+    if (!password) {
+      setAuthError("Enter your password.");
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const body = mode === "register"
+        ? await api.register(cleanEmail, password)
+        : await api.login(cleanEmail, password);
+      if (!body?.access_token || !body?.user) {
+        throw new Error("The server did not return a session. Please retry.");
+      }
+      setToken(body.access_token);
+      setPassword("");
+      onAuthChange(body.user);
+      setNotice(mode === "register" ? "Account created. Add your first website below." : "Signed in.");
+    } catch (err) {
+      setAuthError(friendlyError(err, "Could not sign in. Please retry."));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function submitSite(event) {
+    event.preventDefault();
+    setAddError("");
+    setNotice("");
+    const name = siteName.trim();
+    const url = normalizeUrl(siteUrl);
+    if (!name) {
+      setAddError("Give the website a name.");
+      return;
+    }
+    if (!url) {
+      setAddError("Enter a valid public website URL, for example https://example.com.");
+      return;
+    }
+    setAdding(true);
+    try {
+      const created = await api.createMyProject(name, url);
+      setSiteName("");
+      setSiteUrl("");
+      await loadMine();
+      onProjectsChanged?.();
+      setNotice(`“${created.name}” added. Its first check runs within about five minutes; health stays unknown until then.`);
+    } catch (err) {
+      if (err?.status === 401) {
+        signOut("Your session has expired. Please sign in again.");
+        return;
+      }
+      setAddError(friendlyError(err, "Could not add this website. Please retry."));
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function removeSite(project) {
+    setRemovingId(project.id);
+    setMineError("");
+    try {
+      await api.deleteMyProject(project.id);
+      setConfirmRemoveId(null);
+      await loadMine();
+      onProjectsChanged?.();
+      setNotice(`“${project.name}” removed from your websites.`);
+    } catch (err) {
+      if (err?.status === 401) {
+        signOut("Your session has expired. Please sign in again.");
+        return;
+      }
+      setMineError(friendlyError(err, "Could not remove this website. Please retry."));
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  if (!user) {
+    return (
+      <section className="card account-card">
+        <div className="card-head">
+          <div>
+            <h3>Monitor your own website</h3>
+            <p className="muted small">
+              Create a free account, add your website URL, and DeployWatch checks it
+              every five minutes. Health is shown only from real checks.
+            </p>
+          </div>
+        </div>
+        {notice && <div className="banner banner-ok" role="status">{notice}</div>}
+        <div className="auth-tabs" role="tablist" aria-label="Account">
+          <button type="button" role="tab" aria-selected={mode === "login"}
+            className={mode === "login" ? "auth-tab active" : "auth-tab"}
+            onClick={() => { setMode("login"); setAuthError(""); }}>Sign in</button>
+          <button type="button" role="tab" aria-selected={mode === "register"}
+            className={mode === "register" ? "auth-tab active" : "auth-tab"}
+            onClick={() => { setMode("register"); setAuthError(""); }}>Create account</button>
+        </div>
+        <form className="form auth-form" onSubmit={submitAuth} noValidate>
+          <label>
+            Email
+            <input type="email" autoComplete="email" value={email} required
+              onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+          </label>
+          <label>
+            Password
+            <input type="password" value={password} required
+              autoComplete={mode === "register" ? "new-password" : "current-password"}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === "register" ? "At least 10 characters" : "Your password"} />
+            {mode === "register" && <span className="muted small">At least 10 characters. No other composition rules.</span>}
+          </label>
+          {authError && <div className="banner banner-error" role="alert">{authError}</div>}
+          <button type="submit" className="primary" disabled={authBusy}>
+            {authBusy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}
+          </button>
+          <p className="muted small">
+            Your session token is stored in this browser so you stay signed in.
+            Your password is never stored here.
+          </p>
+        </form>
+      </section>
+    );
+  }
+
+  const atLimit = limit != null && mine != null && mine.length >= limit;
+
+  return (
+    <div className="account-stack">
+      <section className="card account-card">
+        <div className="card-head">
+          <div>
+            <h3>Your account</h3>
+            <p className="muted small">Signed in as {user.email}</p>
+          </div>
+          <button type="button" className="ghost" onClick={() => signOut("Signed out.")}>Log out</button>
+        </div>
+        {notice && <div className="banner banner-ok" role="status">{notice}</div>}
+      </section>
+
+      <section className="card account-card">
+        <div className="card-head">
+          <div>
+            <h3>Add a website</h3>
+            <p className="muted small">
+              DeployWatch checks the URL every five minutes and records real up/down
+              history. {limit != null && mine != null
+                ? `You monitor ${mine.length} of ${limit} websites on this account.`
+                : ""}
+            </p>
+          </div>
+        </div>
+        <form className="form add-site-form" onSubmit={submitSite} noValidate>
+          <label>
+            Website name
+            <input value={siteName} onChange={(e) => setSiteName(e.target.value)}
+              placeholder="My portfolio" maxLength={200} disabled={atLimit} />
+          </label>
+          <label>
+            Website URL
+            <input value={siteUrl} onChange={(e) => setSiteUrl(e.target.value)}
+              placeholder="https://example.com" inputMode="url" disabled={atLimit} />
+            <span className="muted small">Public http(s) URLs only. If you omit the scheme, https:// is assumed.</span>
+          </label>
+          {addError && <div className="banner banner-error" role="alert">{addError}</div>}
+          {atLimit && (
+            <p className="muted small">
+              You have reached the limit of {limit} websites. Remove one below before adding another.
+            </p>
+          )}
+          <button type="submit" className="primary" disabled={adding || atLimit}>
+            {adding ? "Adding…" : "Add website"}
+          </button>
+        </form>
+      </section>
+
+      <section className="card account-card">
+        <div className="card-head">
+          <h3>My websites</h3>
+          <button type="button" className="ghost" onClick={loadMine}>Refresh</button>
+        </div>
+        {mineError && <div className="banner banner-error" role="alert">{mineError}</div>}
+        {mine === null && !mineError && <p className="muted">Loading your websites…</p>}
+        {mine !== null && mine.length === 0 && !mineError && (
+          <p className="muted">No websites yet. Add your first website above — its health stays unknown until the first real check runs.</p>
+        )}
+        {mine !== null && mine.length > 0 && (
+          <ul className="rows my-sites">
+            {mine.map((project) => {
+              const state = project.health?.state || "unknown";
+              const monitor = project.monitors?.[0];
+              const checked = state !== "unknown" && project.health?.uptime_24h != null;
+              return (
+                <li key={project.id}>
+                  <div className="my-site-main">
+                    <strong>{project.name}</strong>
+                    <a href={project.production_url} target="_blank" rel="noreferrer">{project.production_url}</a>
+                    <span className="muted small">
+                      {checked
+                        ? `Uptime (24h) ${project.health.uptime_24h}%`
+                          + (project.health.latency_median_ms != null
+                            ? ` · median ${project.health.latency_median_ms}ms` : "")
+                        : "Not checked yet — health unknown"}
+                      {monitor?.last_checked_at
+                        ? ` · last checked ${fmtTime(monitor.last_checked_at)}`
+                        : " · awaiting first check"}
+                    </span>
+                  </div>
+                  <span className={`badge badge-${state}`}>{state}</span>
+                  <div className="my-site-actions">
+                    <button type="button" className="ghost" onClick={() => onOpenProject?.(project.id)}>
+                      Open dashboard
+                    </button>
+                    {confirmRemoveId === project.id ? (
+                      <>
+                        <button type="button" className="ghost danger"
+                          disabled={removingId === project.id}
+                          onClick={() => removeSite(project)}>
+                          {removingId === project.id ? "Removing…" : "Confirm remove"}
+                        </button>
+                        <button type="button" className="link-btn"
+                          onClick={() => setConfirmRemoveId(null)}>Cancel</button>
+                      </>
+                    ) : (
+                      <button type="button" className="link-btn"
+                        onClick={() => setConfirmRemoveId(project.id)}>Remove</button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

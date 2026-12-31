@@ -86,17 +86,37 @@ def test_upgrade_head_on_fresh_sqlite_matches_models(tmp_path, monkeypatch):
 def test_stamp_then_upgrade_for_create_all_era_database(tmp_path, monkeypatch):
     config, url = _config(tmp_path, monkeypatch, name="existing.db")
     # Simulate a production database created by create_all before
-    # Alembic existed: every table except smoke_attempts, with data.
+    # Alembic existed: every table except the ones later migrations
+    # add (smoke_attempts 0002, investigations 0004, users 0005),
+    # with data.
     engine = create_engine(url)
     legacy_tables = [
         table
         for name, table in Base.metadata.tables.items()
-        if name not in {"smoke_attempts", "investigations"}
+        if name not in {"smoke_attempts", "investigations", "users"}
     ]
     Base.metadata.create_all(engine, tables=legacy_tables)
     with engine.connect() as connection:
-        # The create_all-era checks table also predates is_smoke (0003).
+        # The create_all-era checks table also predates is_smoke (0003)
+        # and projects predates owner_id (0005).
         connection.execute(text("ALTER TABLE checks DROP COLUMN is_smoke"))
+        # Projects predates owner_id (0005) and its GitHub/repository
+        # columns were NOT NULL. SQLite cannot drop a column named in
+        # a foreign key, so recreate the empty table in legacy shape.
+        connection.execute(text("DROP TABLE projects"))
+        connection.execute(
+            text(
+                "CREATE TABLE projects ("
+                "id VARCHAR(36) NOT NULL PRIMARY KEY, "
+                "name VARCHAR(200) NOT NULL, "
+                "github_owner VARCHAR(100) NOT NULL, "
+                "github_repo VARCHAR(100) NOT NULL, "
+                "repository_id VARCHAR(36) NOT NULL, "
+                "production_url VARCHAR(500) NOT NULL, "
+                "imported_commit_sha VARCHAR(64), "
+                "created_at DATETIME NOT NULL)"
+            )
+        )
         connection.commit()
     with engine.connect() as connection:
         connection.execute(
@@ -116,7 +136,9 @@ def test_stamp_then_upgrade_for_create_all_era_database(tmp_path, monkeypatch):
     schema = _schema(url)
     assert "smoke_attempts" in schema
     assert "investigations" in schema
+    assert "users" in schema
     assert "is_smoke" in schema["checks"]["columns"]
+    assert "owner_id" in schema["projects"]["columns"]
     engine = create_engine(url)
     with engine.connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM projects")).scalar() == 1

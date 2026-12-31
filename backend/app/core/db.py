@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
@@ -32,11 +32,44 @@ engine = _engine_for(settings.database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def _ensure_user_project_columns() -> None:
+    """Idempotent guard so an auto-deploy cannot break the live demo.
+
+    Alembic 0005 is the canonical production migration, but Render
+    auto-deploys on merge: code selecting ``projects.owner_id`` must
+    not 500 against a database the migration has not reached yet.
+    This adds only the nullable owner column / relaxes GitHub columns
+    when missing; it never drops or rewrites data.
+    """
+    inspector = inspect(engine)
+    if "projects" not in inspector.get_table_names():
+        return
+    columns = {c["name"]: c for c in inspector.get_columns("projects")}
+    statements: list[str] = []
+    if "owner_id" not in columns:
+        statements.append("ALTER TABLE projects ADD COLUMN owner_id VARCHAR(36)")
+        statements.append(
+            "CREATE INDEX IF NOT EXISTS ix_projects_owner_id "
+            "ON projects (owner_id)"
+        )
+    if engine.dialect.name == "postgresql":
+        for name in ("github_owner", "github_repo", "repository_id"):
+            if name in columns and not columns[name]["nullable"]:
+                statements.append(
+                    f"ALTER TABLE projects ALTER COLUMN {name} DROP NOT NULL"
+                )
+    if statements:
+        with engine.begin() as connection:
+            for statement in statements:
+                connection.execute(text(statement))
+
+
 def init_db() -> None:
     # Import models so their tables are registered before create_all.
     from app.deploywatch import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_user_project_columns()
 
 
 def get_db() -> Iterator[Session]:

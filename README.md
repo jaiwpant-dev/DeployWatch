@@ -79,8 +79,13 @@ Honest status, no placeholders dressed up as features:
   read-only for visitors; write, delete, and investigation
   endpoints still require a single access key at the API level,
   but there is no access-key panel in the frontend), private
-  repositories, Slack/email alerts,
-  auto-fix or pull-request generation, multi-repository projects.
+  repositories, Slack alerts, auto-fix or pull-request generation,
+  multi-repository projects. Email alerts on incident open/close are
+  implemented (stdlib SMTP, transition-only) but not live yet: they
+  need a project owner email and SMTP configuration — including an
+  unblocked SMTP port on free hosting — per
+  [docs/REAL-USER-ROLLOUT.md](docs/REAL-USER-ROLLOUT.md). Until then
+  alerting is an honest logged no-op.
 
 ## Architecture
 

@@ -221,16 +221,14 @@ def get_project(project_id: str, db: DbSession) -> dict:
     return body
 
 
-@router.delete(
-    "/projects/{project_id}", dependencies=[Depends(require_access_key)]
-)
-def delete_project(project_id: str, db: DbSession) -> dict:
-    """Delete a project and its owned rows (duplicate cleanup path).
+def delete_project_cascade(db: Session, project: Project) -> dict:
+    """Delete a project and its owned rows; return removal counts.
 
-    Manual cascade in FK order; no DB-level ON DELETE exists. Returns
-    what was removed so cleanup is auditable, never silent.
+    Manual cascade in FK order; no DB-level ON DELETE exists. Shared
+    by the access-key admin delete and the owner delete
+    (DELETE /me/projects/{id}) so both remove exactly the same rows.
+    The caller owns authorization; this only deletes.
     """
-    project = _get_project(db, project_id)
     monitor_ids = list(
         db.scalars(select(Monitor.id).where(Monitor.project_id == project.id)).all()
     )
@@ -281,6 +279,21 @@ def delete_project(project_id: str, db: DbSession) -> dict:
     ).rowcount
     db.delete(project)
     db.commit()
+    return counts
+
+
+@router.delete(
+    "/projects/{project_id}", dependencies=[Depends(require_access_key)]
+)
+def delete_project(project_id: str, db: DbSession) -> dict:
+    """Delete a project and its owned rows (duplicate cleanup path).
+
+    Access-key admin path, unchanged by user accounts: it can delete
+    demo (owner-null) and user-owned projects alike. Returns what was
+    removed so cleanup is auditable, never silent.
+    """
+    project = _get_project(db, project_id)
+    counts = delete_project_cascade(db, project)
     return {"deleted": project_id, "removed": counts}
 
 

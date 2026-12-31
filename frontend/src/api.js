@@ -2,19 +2,47 @@
 // time; the local default matches `uvicorn app.main:app` on port 8000.
 const BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 
+// Account session token. Stored in localStorage so a signed-in user
+// stays signed in across reloads on this browser; logout removes it.
+// It is only ever sent as a Bearer header to this API, never in a URL.
+const TOKEN_KEY = "deploywatch_access_token";
+
+export function getToken() {
+  try {
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+export function setToken(token) {
+  try {
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage unavailable (private mode): session lasts for this page only.
+  }
+}
+export function clearToken() {
+  setToken(null);
+}
 
 async function request(path, options = {}) {
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const { auth = false, ...fetchOptions } = options;
+  const headers = { "Content-Type": "application/json", ...(fetchOptions.headers || {}) };
+  if (auth) {
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
   let response;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 90000);
   try {
-    response = await fetch(`${BASE}${path}`, { ...options, headers, signal: controller.signal });
+    response = await fetch(`${BASE}${path}`, { ...fetchOptions, headers, signal: controller.signal });
   } catch (err) {
     if (err?.name === "AbortError") {
       throw new Error("The DeployWatch API took too long to answer (free-tier cold start can take a minute). Please retry.");
     }
-    throw new Error(`Cannot reach DeployWatch right now. Please retry.`);
+    throw new Error("Cannot reach DeployWatch right now. Please retry.");
   } finally {
     clearTimeout(timer);
   }
@@ -31,6 +59,9 @@ async function request(path, options = {}) {
   return body;
 }
 
+const post = (path, payload, options = {}) =>
+  request(path, { ...options, method: "POST", body: JSON.stringify(payload) });
+
 export const api = {
   listProjects: () => request("/projects"),
   getProject: (id) => request(`/projects/${id}`),
@@ -41,4 +72,14 @@ export const api = {
   getTimeline: (id, range) => request(`/projects/${id}/timeline?range=${range}`),
   // Investigation read: latest result, or 404 when none is available yet.
   getInvestigation: (incidentId) => request(`/incidents/${incidentId}/investigation`),
+
+  // Accounts: register/login return { access_token, user }; the caller
+  // stores the token with setToken(). Passwords are sent once over the
+  // API connection and never stored in the browser.
+  register: (email, password) => post("/auth/register", { email, password }),
+  login: (email, password) => post("/auth/login", { email, password }),
+  me: () => request("/auth/me", { auth: true }),
+  listMyProjects: () => request("/me/projects", { auth: true }),
+  createMyProject: (name, url) => post("/me/projects", { name, url }, { auth: true }),
+  deleteMyProject: (id) => request(`/me/projects/${id}`, { auth: true, method: "DELETE" }),
 };

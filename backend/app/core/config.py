@@ -57,6 +57,12 @@ class Settings:
     # the access key. Public mode never opens writes.
     public_access: bool = False
     cron_secret: str | None = None
+    # User auth (Phase 1 login + add-own-URL): HS256 signing secret for
+    # bearer tokens. Env only, never a code default; auth endpoints
+    # fail closed (503) until a >=32-char secret is set, in public
+    # demo mode and locally alike (see app/core/auth.py).
+    auth_secret: str | None = None
+    auth_token_ttl_seconds: int = 86_400
     checker_interval_seconds: int = 300
     # Deliberately much longer than the cold-start threshold below: a
     # sleeping free-tier site can take 30-60s to wake and then answer
@@ -101,6 +107,10 @@ class Settings:
             or None,
             public_access=_bool_env("DEPLOYWATCH_PUBLIC_ACCESS"),
             cron_secret=os.environ.get("DEPLOYWATCH_CRON_SECRET") or None,
+            auth_secret=os.environ.get("DEPLOYWATCH_AUTH_SECRET") or None,
+            auth_token_ttl_seconds=_positive_int_env(
+                "DEPLOYWATCH_AUTH_TOKEN_TTL_SECONDS", cls.auth_token_ttl_seconds
+            ),
             check_timeout_seconds=_positive_float_env(
                 "DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", cls.check_timeout_seconds
             ),

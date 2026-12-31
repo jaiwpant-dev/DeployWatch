@@ -71,6 +71,12 @@ Names only; real values live in the hosting environment (see
   restore protection.
 - `DEPLOYWATCH_ACCESS_KEY` — when set and public mode is off, write
   endpoints require the `X-Access-Key` header.
+- `DEPLOYWATCH_AUTH_SECRET` — HS256 signing secret for user-account
+  bearer tokens (at least 32 characters, env only). Auth endpoints
+  fail closed with `503 auth_not_configured` until it is set, in
+  public demo mode included; there is no code default.
+- `DEPLOYWATCH_AUTH_TOKEN_TTL_SECONDS` — bearer-token lifetime
+  (default 86400 = 24h).
 - `DEPLOYWATCH_CRON_SECRET` — required by `POST /internal/run-due-checks`
   (`X-Cron-Secret` header); the endpoint is disabled until it is set. The
   same value goes into GitHub Actions secrets for the checker cron.
@@ -99,6 +105,28 @@ Names only; real values live in the hosting environment (see
   75. It must stay well above the 10s cold-start threshold so a sleeping
   free-tier site (30–60s wake) can still answer successfully and be
   flagged as a cold start instead of timing out into a false incident.
+
+## User accounts and add-own-URL (Phase 1)
+
+Email/password accounts live in this backend's own `users` table
+(scrypt hashes only, stdlib; no new dependency or paid provider).
+`POST /auth/register` and `POST /auth/login` return a bearer token;
+`GET /auth/me` (alias `GET /me`) returns the current user.
+`POST /me/projects` with `{name, url}` creates a URL-only project
+(`owner_id` set; `github_owner`/`github_repo`/`repository_id` null)
+plus its monitor in one transaction, after the same SSRF validation
+monitor creation uses. Free accounts are capped at 3 projects, the
+same URL cannot be added twice by one user, `GET /me/projects` lists
+only the caller's projects, and `DELETE /me/projects/{id}` deletes
+only the caller's own (demo/other users' projects answer 404).
+Existing demo projects keep `owner_id` null: publicly readable and
+managed only through the unchanged access-key admin paths. User
+projects are visible through the existing public reads (URL/status
+only, never the owner's email). Phase 1 limits: no email
+verification or password reset yet, and tokens are stateless until
+expiry (deleting the user row invalidates them immediately).
+Schema: Alembic `0005_users_owner_url_projects` — run
+`alembic upgrade head` before deploying this code.
 
 ## Checker behaviour
 

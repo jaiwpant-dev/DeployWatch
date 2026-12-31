@@ -81,7 +81,8 @@ def _project_snapshot_source(repository_id: str):
         project = db.scalar(
             select(Project).where(Project.repository_id == repository_id)
         )
-        if project is None:
+        if project is None or not project.github_owner or not project.github_repo:
+            # URL-only projects have no repository snapshot source.
             return None
         return (
             project.github_owner,
