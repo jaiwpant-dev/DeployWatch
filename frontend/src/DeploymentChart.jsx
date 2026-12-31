@@ -31,7 +31,7 @@ function fmtTime(value) {
 }
 function fmtTick(ms, range) {
   const date = new Date(ms);
-  return range === "7d"
+  return range === "7d" || range === "30d"
     ? date.toLocaleDateString(undefined, { month: "short", day: "numeric" })
     : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
@@ -136,7 +136,7 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
           </p>
         </div>
         <div className="chart-controls" role="group" aria-label="Timeline range">
-          {[["24h","24H"],["7d","7D"]].map(([value,label]) => (
+          {[["24h","24H"],["7d","7D"],["30d","30D"]].map(([value,label]) => (
             <button
               key={value}
               type="button"

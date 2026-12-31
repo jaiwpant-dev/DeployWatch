@@ -30,11 +30,12 @@ from sqlalchemy.orm import Session
 from app.deploywatch.models import Check, Deployment, Incident, Monitor, Project
 from app.deploywatch.schemas import iso
 
-# range -> (window hours, bucket seconds): 24 hourly buckets, or
-# 28 six-hour buckets over a week.
+# range -> (window hours, bucket seconds): 24 hourly buckets, 28
+# six-hour buckets over a week, or 30 daily buckets over a month.
 RANGES: dict[str, tuple[int, int]] = {
     "24h": (24, 3600),
     "7d": (24 * 7, 6 * 3600),
+    "30d": (24 * 30, 24 * 3600),
 }
 
 
