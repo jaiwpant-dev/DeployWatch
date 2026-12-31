@@ -9,8 +9,7 @@ import { api } from "./api.js";
 //
 // - loading while the latest investigation is fetched
 // - 501 investigation_not_available: the service is being connected
-// - 404: no investigation has run for this incident yet, with a real
-//   "Run investigation" action (POST per contract)
+// - 404: no investigation is available yet
 // - low confidence with empty changed_files (unknown SHAs) says so
 // - llm_available false shows deterministic evidence only
 //
@@ -38,7 +37,6 @@ export default function InvestigationPanel({ incident, deployments, onHighlightP
   const [status, setStatus] = useState("loading");
   const [investigation, setInvestigation] = useState(null);
   const [error, setError] = useState("");
-  const [running, setRunning] = useState(false);
 
   const applyResult = useCallback(
     (body) => {
@@ -73,22 +71,6 @@ export default function InvestigationPanel({ incident, deployments, onHighlightP
     };
   }, [load, onHighlightPaths]);
 
-  async function run() {
-    setRunning(true);
-    setError("");
-    try {
-      applyResult(await api.runInvestigation(incident.id));
-    } catch (err) {
-      if (err.status === 501 || err.code === "investigation_not_available") {
-        setStatus("unavailable");
-      } else {
-        setError(err.message);
-        setStatus("error");
-      }
-    } finally {
-      setRunning(false);
-    }
-  }
 
   const suspected = investigation?.suspected_deployment_id
     ? (deployments || []).find((d) => d.id === investigation.suspected_deployment_id)
@@ -136,12 +118,9 @@ export default function InvestigationPanel({ incident, deployments, onHighlightP
       {status === "none" && (
         <div className="investigation-empty">
           <p className="muted">
-            No investigation has run for this incident yet. Running one correlates the
-            suspected deployment with its changed files and affected modules.
+            No investigation is available for this incident yet. Changed files,
+            affected modules and cited evidence will appear here once it is ready.
           </p>
-          <button type="button" onClick={run} disabled={running}>
-            {running ? "Running…" : "Run investigation"}
-          </button>
         </div>
       )}
 
@@ -269,9 +248,6 @@ export default function InvestigationPanel({ incident, deployments, onHighlightP
               Investigated {fmtTime(investigation.created_at)} · confidence{" "}
               {investigation.confidence || "low"}
             </p>
-            <button type="button" className="ghost" onClick={run} disabled={running}>
-              {running ? "Running…" : "Run again"}
-            </button>
           </div>
         </div>
       )}
