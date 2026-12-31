@@ -53,10 +53,13 @@ Honest status, no placeholders dressed up as features:
   Supabase Postgres, with Alembic migrations and a go-live runbook
   ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md),
   [docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md)). The
-  GitHub Actions checker schedule is enabled every 5 minutes
-  (offset to minutes 02, 07, 12, ...); GitHub may delay or drop
-  scheduled runs, so the dashboard shows health as unknown when
-  check data is stale instead of claiming a site is healthy.
+  The checker is triggered every 5 minutes by an external cron
+  (Upstash QStash) calling the protected endpoint, because GitHub
+  Actions scheduled runs proved unreliable (delayed or dropped);
+  the GitHub Actions schedule remains as a backup trigger. An
+  occasional slot can still be missed, so the dashboard shows
+  health as unknown when check data is stale instead of claiming
+  a site is healthy.
 
 **Investigation**
 
@@ -73,8 +76,10 @@ Honest status, no placeholders dressed up as features:
 **Not in the MVP**
 
 - User accounts / multi-user auth (the deployed dashboard is
-  public-read; writes, deletes, and investigation runs require a
-  single access key), private repositories, Slack/email alerts,
+  read-only for visitors; write, delete, and investigation
+  endpoints still require a single access key at the API level,
+  but there is no access-key panel in the frontend), private
+  repositories, Slack/email alerts,
   auto-fix or pull-request generation, multi-repository projects.
 
 ## Architecture
@@ -87,7 +92,7 @@ One modular monolith — no microservices.
 | Backend | FastAPI, Python 3.12 (`backend/`) |
 | Database | Supabase Postgres in production, SQLite locally |
 | Schema | Alembic migrations in production; `create_all` locally |
-| Checker trigger | GitHub Actions cron calling a protected endpoint every 5 minutes, because free-tier web services sleep |
+| Checker trigger | External cron (Upstash QStash) calling a protected endpoint every 5 minutes, because free-tier web services sleep and GitHub Actions schedules can be delayed or dropped (kept as backup) |
 | Hosting | Backend on Render (free tier), dashboard on Vercel |
 
 Backend modules under `backend/app/`:
@@ -143,8 +148,9 @@ npm run dev                      # http://localhost:5173
 
 The dashboard talks to `http://localhost:8000` by default; set
 `VITE_API_BASE_URL` (see `frontend/.env.example`) to point elsewhere.
-Reads are public. Write actions require the access key entered in
-the dashboard Settings panel; without it, the API rejects writes.
+The dashboard is read-only: it only calls public read endpoints.
+Write endpoints exist at the API level and require the access key;
+without it, the API rejects writes.
 
 Tests and lint:
 
