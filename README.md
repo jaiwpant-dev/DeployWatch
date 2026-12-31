@@ -48,12 +48,15 @@ Honest status, no placeholders dressed up as features:
   incident followed), incident markers, and a median/p95 latency band
   with cold starts marked separately and gaps preserved — never a
   raw latency line.
-- Production deployment preparation: Render Blueprint, Vercel config,
-  Alembic migrations, and a go-live runbook
+- Live deployment: dashboard on Vercel
+  (https://deploy-watch-opal.vercel.app), backend on Render, and
+  Supabase Postgres, with Alembic migrations and a go-live runbook
   ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md),
   [docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md)). The
-  checker cron schedule is deliberately not enabled yet; that is a
-  pending developer decision documented in the runbook.
+  GitHub Actions checker schedule is enabled every 5 minutes
+  (offset to minutes 02, 07, 12, ...); GitHub may delay or drop
+  scheduled runs, so the dashboard shows health as unknown when
+  check data is stale instead of claiming a site is healthy.
 
 **Investigation**
 
@@ -69,10 +72,10 @@ Honest status, no placeholders dressed up as features:
 
 **Not in the MVP**
 
-- User accounts / multi-user auth (the deployed demo runs in public
-  access mode; a single write access key guards writes when public
-  mode is off), private repositories, Slack/email alerts, auto-fix or
-  pull-request generation, multi-repository projects.
+- User accounts / multi-user auth (the deployed dashboard is
+  public-read; writes, deletes, and investigation runs require a
+  single access key), private repositories, Slack/email alerts,
+  auto-fix or pull-request generation, multi-repository projects.
 
 ## Architecture
 
@@ -140,8 +143,8 @@ npm run dev                      # http://localhost:5173
 
 The dashboard talks to `http://localhost:8000` by default; set
 `VITE_API_BASE_URL` (see `frontend/.env.example`) to point elsewhere.
-The dashboard has no access-key panel: the deployed demo runs with
-`DEPLOYWATCH_PUBLIC_ACCESS=true`, so writes are open to everyone.
+Reads are public. Write actions require the access key entered in
+the dashboard Settings panel; without it, the API rejects writes.
 
 Tests and lint:
 
