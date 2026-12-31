@@ -107,6 +107,7 @@ export default function App() {
   const setView = useCallback((next) => {
     window.location.hash = next === "overview" ? "/" : `/${next}`;
   }, []);
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [view]);
   useEffect(() => {
     const onHash = () => setViewState(viewFromHash());
     window.addEventListener("hashchange", onHash);
@@ -185,10 +186,14 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault(); document.getElementById("global-search")?.focus();
       }
+      if (e.key === "Escape") {
+        if (query) { setQuery(""); document.getElementById("global-search")?.blur(); }
+        else if (selectedIncidentId) setSelectedIncidentId(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [query, selectedIncidentId]);
 
 
   const health = detail?.health;
@@ -200,15 +205,27 @@ export default function App() {
     : openIncidents.length > 0 ? "Incident Open"
     : notCheckedYet ? "Not checked yet" : "All Systems Operational";
   const selectedIncident = incidents.find((i) => i.id === selectedIncidentId) || null;
+  // Bell counts open incidents across ALL projects (from each project's
+  // health summary), not just the selected one — otherwise it can show
+  // no badge while another project has an open incident.
+  const totalOpenIncidents = (projects || []).reduce(
+    (sum, p) => sum + (p.health?.open_incidents ?? (p.id === selectedId ? openIncidents.length : 0)), 0);
+  const openBell = () => {
+    if (openIncidents.length === 0 && totalOpenIncidents > 0) {
+      const target = (projects || []).find((p) => (p.health?.open_incidents ?? 0) > 0);
+      if (target) setSelectedId(target.id);
+    }
+    setView("issues");
+  };
   const searchHits = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const hits = [];
-    (projects || []).forEach((p) => { if (p.name.toLowerCase().includes(q)) hits.push(["Project", p.name, "projects"]); });
-    deployments.forEach((d) => { if (d.commit_sha?.toLowerCase().includes(q)) hits.push(["Deployment", shortSha(d.commit_sha), "deployments"]); });
-    monitors.forEach((m) => { if (m.name.toLowerCase().includes(q)) hits.push(["Monitor", m.name, "projects"]); });
+    (projects || []).forEach((p) => { if (p.name.toLowerCase().includes(q)) hits.push(["Project", p.name, "overview", p.id]); });
+    deployments.forEach((d) => { if (d.commit_sha?.toLowerCase().includes(q)) hits.push(["Deployment", shortSha(d.commit_sha), "deployments", selectedId]); });
+    monitors.forEach((m) => { if (m.name.toLowerCase().includes(q)) hits.push(["Monitor", m.name, "projects", selectedId]); });
     return hits.slice(0, 6);
-  }, [query, projects, deployments, monitors]);
+  }, [query, projects, deployments, monitors, selectedId]);
 
 
   const monitorSection = detail && (
@@ -313,8 +330,8 @@ export default function App() {
             )}
             {searchHits.length > 0 && (
               <ul className="search-hits">
-                {searchHits.map(([kind, label, target], i) => (
-                  <li key={i}><button type="button" onClick={() => { setView(target); setQuery(""); }}>
+                {searchHits.map(([kind, label, target, projectId], i) => (
+                  <li key={i}><button type="button" onClick={() => { if (projectId) setSelectedId(projectId); setView(target); setQuery(""); window.scrollTo({ top: 0 }); }}>
                     <span className="search-kind">{kind}</span><span className="truncate">{label}</span></button></li>
                 ))}
               </ul>
@@ -331,8 +348,8 @@ export default function App() {
           {(projects || []).length === 0
             ? <span className="muted small">{loading ? "Loading…" : "No projects yet"}</span>
             : (projects || []).map((p) => (
-              <button key={p.id} type="button" className={p.id === selectedId ? "workspace-item active" : "workspace-item"}
-                onClick={() => setSelectedId(p.id)}>
+              <button key={p.id} type="button" className={p.id === selectedId ? "workspace-item active" : "workspace-item"} aria-current={p.id === selectedId ? "true" : undefined}
+                onClick={() => { setSelectedId(p.id); window.scrollTo({ top: 0 }); }}>
                 <i className={`dot ${p.health?.state === "up" ? "dot-green" : p.health?.state === "down" ? "dot-red" : "dot-grey"}`} />
                 <span className="truncate" title={p.name}>{p.name}</span>
               </button>
@@ -345,7 +362,6 @@ export default function App() {
               <span className="muted small">{loading || detailLoading ? "Loading real check data…" : notCheckedYet ? "Health unknown until a check runs" : `Uptime ${fmtPct(health?.uptime_24h)} · median ${fmtMs(health?.latency_median_ms)}`}</span></div>
           </div>
           <div className="profile-row">
-            <span className="avatar" aria-hidden="true">D</span>
             <div><strong>DeployWatch workspace</strong><span className="muted small">Read-only dashboard</span></div>
           </div>
         </div>
@@ -362,10 +378,10 @@ export default function App() {
             </select>
             <button type="button" className="ghost" onClick={() => setView("issues")}>View issues</button>
             <button type="button" className="white-btn" onClick={refresh}>↻ Refresh</button>
-            <button type="button" className="icon-btn" aria-label={`Issues${openIncidents.length ? `, ${openIncidents.length} open` : ""}`} onClick={() => setView("issues")}>
-              🔔{openIncidents.length > 0 && <span className="bell-badge">{openIncidents.length}</span>}
+            <button type="button" className="icon-btn" title={totalOpenIncidents > 0 ? `${totalOpenIncidents} open incident${totalOpenIncidents === 1 ? "" : "s"} across all projects` : "No open incidents"}
+              aria-label={totalOpenIncidents > 0 ? `Issues, ${totalOpenIncidents} open across all projects` : "Issues, no open incidents"} onClick={openBell}>
+              🔔{totalOpenIncidents > 0 && <span className="bell-badge">{totalOpenIncidents}</span>}
             </button>
-            <span className="avatar" aria-hidden="true">D</span>
           </div>
         </header>
 
@@ -520,7 +536,7 @@ export default function App() {
                   <ul className="project-list">
                     {(projects || []).map((p) => (
                       <li key={p.id}><button type="button" className={p.id === selectedId ? "project active" : "project"}
-                        onClick={() => setSelectedId(p.id)}>
+                        onClick={() => { setSelectedId(p.id); window.scrollTo({ top: 0 }); }}>
                         <span className="project-name">{p.name}</span>
                         <span className="project-meta">{p.github_owner}/{p.github_repo}</span>
                         <StateBadge state={p.health?.state} /></button></li>
@@ -543,7 +559,7 @@ export default function App() {
                 <ul className="project-list">
                   {(projects || []).map((p) => (
                     <li key={p.id}><button type="button" className={p.id === selectedId ? "project active" : "project"}
-                      onClick={() => setSelectedId(p.id)}>
+                      onClick={() => { setSelectedId(p.id); window.scrollTo({ top: 0 }); }}>
                       <span className="project-name">{p.name}</span>
                       <span className="project-meta">{p.github_owner}/{p.github_repo}</span>
                       <StateBadge state={p.health?.state} /></button></li>
