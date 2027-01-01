@@ -4,7 +4,8 @@ Pins: register/login/me with scrypt hashes and HS256 bearer tokens,
 fail-closed behaviour without DEPLOYWATCH_AUTH_SECRET (public mode
 included), atomic project+monitor creation, SSRF validation, the
 per-user limit of 3, per-user duplicates, owner-only list/delete,
-and that public reads plus access-key admin paths are unchanged.
+that user projects stay private from public reads, and that
+access-key admin paths are unchanged.
 """
 
 from sqlalchemy import func, select
@@ -12,7 +13,7 @@ from sqlalchemy import func, select
 from app.auth import routes as auth_routes
 from app.core import auth as core_auth
 from app.core import security
-from app.deploywatch.models import Monitor, Project, User
+from app.deploywatch.models import Incident, Monitor, Project, User
 
 PASSWORD = "correct-horse-42"
 
@@ -199,13 +200,12 @@ def test_create_my_project_is_atomic_url_only(client, db_session, monkeypatch) -
     assert db_session.scalar(select(func.count(Project.id))) == 1
     assert db_session.scalar(select(func.count(Monitor.id))) == 1
 
-    # Public reads still work and expose no owner identity.
-    public = client.get("/projects").json()["projects"]
-    assert [p["id"] for p in public] == [body["id"]]
-    assert "owner_id" not in public[0]
+    # The user project is private: absent from the public list, and
+    # its public detail/monitors answer 404 (existence not confirmed).
+    assert client.get("/projects").json()["projects"] == []
     assert "user@example.com" not in client.get("/projects").text
-    monitors = client.get(f"/projects/{body['id']}/monitors").json()["monitors"]
-    assert [m["id"] for m in monitors] == [body["monitor"]["id"]]
+    assert client.get(f"/projects/{body['id']}").status_code == 404
+    assert client.get(f"/projects/{body['id']}/monitors").status_code == 404
 
 
 def test_create_my_project_ssrf_rejected(client, db_session) -> None:
@@ -312,7 +312,8 @@ def test_delete_own_only(client, project, monkeypatch) -> None:
         f"/me/projects/{created['id']}", headers=other
     ).status_code == 404
     assert client.get(f"/projects/{project['id']}").status_code == 200
-    assert client.get(f"/projects/{created['id']}").status_code == 200
+    # Private even before deletion: public detail never exposes it.
+    assert client.get(f"/projects/{created['id']}").status_code == 404
 
     deleted = client.delete(f"/me/projects/{created['id']}", headers=mine)
     assert deleted.status_code == 200
@@ -369,3 +370,52 @@ def test_create_my_project_malformed_url_422_not_500(client, monkeypatch) -> Non
             "/me/projects", json={"name": "bad", "url": url}, headers=headers
         )
         assert response.status_code == 422, url
+
+
+def test_user_project_private_from_all_public_reads(
+    client, project, db_session, monkeypatch
+) -> None:
+    """Public reads expose demo (owner-null) projects only.
+
+    A user-added website must not appear in the public list, and its
+    detail/monitors/checks/incidents/deployments/timeline/investigation
+    must answer 404 without login — while the demo project stays
+    public and the owner still sees their project via /me/projects.
+    """
+    _allow_public_urls(monkeypatch)
+    headers = _headers(client)
+    created = client.post(
+        "/me/projects",
+        json={"name": "Mine", "url": "https://mine.example.com"},
+        headers=headers,
+    ).json()
+    incident = Incident(
+        monitor_id=created["monitor"]["id"], opening_check={"ok": False}
+    )
+    db_session.add(incident)
+    db_session.commit()
+
+    public = client.get("/projects").json()["projects"]
+    assert [p["id"] for p in public] == [project["id"]]
+    assert "mine.example.com" not in client.get("/projects").text
+
+    pid = created["id"]
+    for path in (
+        f"/projects/{pid}",
+        f"/projects/{pid}/monitors",
+        f"/monitors/{created['monitor']['id']}/checks",
+        f"/projects/{pid}/incidents",
+        f"/projects/{pid}/deployments",
+        f"/projects/{pid}/timeline",
+        f"/incidents/{incident.id}/investigation",
+    ):
+        assert client.get(path).status_code == 404, path
+
+    # Demo project public reads are unchanged.
+    assert client.get(f"/projects/{project['id']}").status_code == 200
+    assert client.get(f"/projects/{project['id']}/monitors").status_code == 200
+    assert client.get(f"/projects/{project['id']}/timeline").status_code == 200
+
+    # The owner still sees it after login.
+    mine = client.get("/me/projects", headers=headers).json()["projects"]
+    assert [p["id"] for p in mine] == [pid]

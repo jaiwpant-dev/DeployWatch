@@ -121,8 +121,10 @@ only the caller's projects, and `DELETE /me/projects/{id}` deletes
 only the caller's own (demo/other users' projects answer 404).
 Existing demo projects keep `owner_id` null: publicly readable and
 managed only through the unchanged access-key admin paths. User
-projects are visible through the existing public reads (URL/status
-only, never the owner's email). Phase 1 limits: no email
+projects are private: public list/detail and subresource reads
+(monitors, checks, incidents, deployments, timeline, investigation)
+expose demo projects only and answer 404 for a user-owned project;
+the owner sees it through `GET /me/projects` after login. Phase 1 limits: no email
 verification or password reset yet, and tokens are stateless until
 expiry (deleting the user row invalidates them immediately).
 Schema: Alembic `0005_users_owner_url_projects` — run

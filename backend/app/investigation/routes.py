@@ -34,7 +34,7 @@ from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.security import require_access_key
 from app.deploywatch.engine_hook import ensure_project_snapshot
-from app.deploywatch.models import Deployment, Incident, Investigation, Monitor
+from app.deploywatch.models import Deployment, Incident, Investigation, Monitor, Project
 from app.engine.config import get_engine_settings
 from app.engine.storage import (
     list_repository_files,
@@ -150,7 +150,13 @@ def _build(db: Session, incident: Incident) -> dict[str, Any]:
 
 @router.get("/incidents/{incident_id}/investigation")
 def get_investigation(incident_id: str, db: DbSession) -> dict:
-    _get_incident(db, incident_id)
+    incident = _get_incident(db, incident_id)
+    # Public read: demo projects only. A user-owned project's incident
+    # investigation is private; 404 avoids confirming it exists.
+    monitor = db.get(Monitor, incident.monitor_id)
+    project = db.get(Project, monitor.project_id) if monitor else None
+    if project is not None and project.owner_id is not None:
+        raise ApiError(404, "not_found", "Incident not found.")
     row = db.scalar(
         select(Investigation)
         .where(Investigation.incident_id == incident_id)

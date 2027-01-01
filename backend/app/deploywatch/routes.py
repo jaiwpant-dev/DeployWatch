@@ -119,6 +119,19 @@ def _get_project(db: Session, project_id: str) -> Project:
     return project
 
 
+def _get_public_project(db: Session, project_id: str) -> Project:
+    """Public reads expose demo projects only (``owner_id`` null).
+
+    A user-added project is private to its owner (``/me/projects``);
+    answering 404 — not 403 — avoids confirming that it exists.
+    Access-key admin paths keep using ``_get_project`` unchanged.
+    """
+    project = _get_project(db, project_id)
+    if project.owner_id is not None:
+        raise ApiError(404, "not_found", "Project not found.")
+    return project
+
+
 def _reject_private_host(url: str) -> None:
     """Production URLs are displayed, not fetched; reject literal
     private/localhost hosts without DNS resolution (a not-yet-live
@@ -196,7 +209,11 @@ def list_projects(
     offset: int = Query(default=0, ge=0),
 ) -> dict:
     projects = db.scalars(
-        select(Project).order_by(Project.created_at).limit(limit).offset(offset)
+        select(Project)
+        .where(Project.owner_id.is_(None))
+        .order_by(Project.created_at)
+        .limit(limit)
+        .offset(offset)
     ).all()
     items = []
     for project in projects:
@@ -208,7 +225,7 @@ def list_projects(
 
 @router.get("/projects/{project_id}")
 def get_project(project_id: str, db: DbSession) -> dict:
-    project = _get_project(db, project_id)
+    project = _get_public_project(db, project_id)
     latest = db.scalar(
         select(Deployment)
         .where(Deployment.project_id == project.id)
@@ -391,7 +408,7 @@ def list_monitors(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    project = _get_project(db, project_id)
+    project = _get_public_project(db, project_id)
     monitors = db.scalars(
         select(Monitor)
         .where(Monitor.project_id == project.id)
@@ -411,6 +428,8 @@ def list_checks(
     monitor = db.get(Monitor, monitor_id)
     if monitor is None:
         raise ApiError(404, "not_found", "Monitor not found.")
+    # Checks of a user-owned project's monitor are private too.
+    _get_public_project(db, monitor.project_id)
     hours = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}[range_]
     since = datetime.now(UTC) - timedelta(hours=hours)
     checks = db.scalars(
@@ -444,7 +463,7 @@ def list_incidents(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    project = _get_project(db, project_id)
+    project = _get_public_project(db, project_id)
     monitor_ids = db.scalars(
         select(Monitor.id).where(Monitor.project_id == project.id)
     ).all()
@@ -520,7 +539,7 @@ def list_deployments(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    project = _get_project(db, project_id)
+    project = _get_public_project(db, project_id)
     deployments = db.scalars(
         select(Deployment)
         .where(Deployment.project_id == project.id)
@@ -543,7 +562,7 @@ def get_timeline(
     median/p95 buckets with cold-start marks and gaps preserved as null
     buckets. See deploywatch/timeline.py for the labelling rules.
     """
-    project = _get_project(db, project_id)
+    project = _get_public_project(db, project_id)
     return project_timeline(db, project, range_)
 
 
