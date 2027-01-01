@@ -17,10 +17,13 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from typing import Annotated
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
 
+from app.core.auth import optional_current_user
+from app.core.db import get_db
 from app.engine.config import get_engine_settings
 from app.engine.errors import EngineError, RepositoryNotFoundError
 from app.engine.importer import GitHubEngineImporter
@@ -93,6 +96,42 @@ def _project_snapshot_source(repository_id: str):
         return None
     finally:
         db.close()
+
+
+def _require_repository_visible(repository_id: str, user, db=None) -> None:
+    """Owner-only guard for user-connected repositories.
+
+    Demo (owner-null) projects stay public read-only. A repository
+    connected to a signed-in user's project is visible only to that
+    owner; everyone else gets the same 404 as a missing repository,
+    so existence, file names, and code never leak. Snapshots with no
+    project row are admin imports and keep their existing behaviour.
+    """
+    try:
+        from sqlalchemy import select
+
+        from app.core.db import SessionLocal
+        from app.deploywatch.models import Project
+    except Exception:  # noqa: BLE001
+        return
+    own_session = db is None
+    if own_session:
+        db = SessionLocal()
+    try:
+        project = db.scalar(
+            select(Project).where(Project.repository_id == repository_id)
+        )
+    except Exception:  # noqa: BLE001 - fall through to snapshot lookup
+        return
+    finally:
+        if own_session:
+            db.close()
+    if (
+        project is not None
+        and project.owner_id is not None
+        and (user is None or getattr(user, "id", None) != project.owner_id)
+    ):
+        raise RepositoryNotFoundError
 
 
 # Heal attempts are rate-limited per repository, so a public GET can
@@ -196,7 +235,12 @@ def import_repository(
 
 
 @router.get("/repositories/{repository_id}/map", response_model=RepositoryMapResponse)
-def get_repository_map(repository_id: str) -> RepositoryMapResponse:
+def get_repository_map(
+    repository_id: str,
+    user: Annotated[object | None, Depends(optional_current_user)] = None,
+    db: Annotated[object, Depends(get_db)] = None,
+) -> RepositoryMapResponse:
+    _require_repository_visible(repository_id, user, db)
     root = _ensure_snapshot(repository_id)
     file_paths = [str(item["path"]) for item in list_repository_files(root)]
     contents = read_map_contents(root, file_paths)
@@ -274,10 +318,13 @@ def _backfill_project_sha(repository_id: str, sha: str | None) -> None:
 @router.get("/repositories/{repository_id}/search")
 def search_repository(
     repository_id: str,
+    user: Annotated[object | None, Depends(optional_current_user)] = None,
+    db: Annotated[object, Depends(get_db)] = None,
     q: str = Query(min_length=1, max_length=200),
     context_lines: int = Query(default=0, ge=0, le=20),
     limit: int = Query(default=DEFAULT_SEARCH_MATCHES, ge=1, le=MAX_SEARCH_MATCHES),
 ) -> dict[str, object]:
+    _require_repository_visible(repository_id, user, db)
     query = q.strip()
     if not query:
         raise EngineError(

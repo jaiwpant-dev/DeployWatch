@@ -45,8 +45,15 @@ from app.deploywatch.routes import (
     monitor_dict,
     project_dict,
 )
-from app.deploywatch.schemas import AuthLogin, AuthRegister, MyProjectCreate, iso
+from app.deploywatch.schemas import (
+    AuthLogin,
+    AuthRegister,
+    MyProjectCreate,
+    RepositoryConnect,
+    iso,
+)
 from app.deploywatch.services import project_health
+from app.engine.importer import GitHubEngineImporter
 
 router = APIRouter(tags=["auth"])
 DbSession = Annotated[Session, Depends(get_db)]
@@ -289,3 +296,37 @@ def delete_my_project(project_id: str, user: CurrentUser, db: DbSession) -> dict
     counts = delete_project_cascade(db, project)
     return {"deleted": project_id, "removed": counts}
 
+
+
+# Module-level seam so tests can substitute a fake importer.
+repository_importer = GitHubEngineImporter
+
+
+@router.post("/me/projects/{project_id}/repository")
+def connect_my_repository(
+    project_id: str, payload: RepositoryConnect, user: CurrentUser, db: DbSession
+) -> dict:
+    """Import a GitHub repo and connect it to the caller's project.
+
+    Owner-only: demo and other users' projects answer 404. The
+    imported snapshot then powers the CodeSense dependency map and
+    search for this project, visible only to the owner (enforced in
+    the engine map/search routes).
+    """
+    project = db.scalar(
+        select(Project).where(
+            Project.id == project_id, Project.owner_id == user.id
+        )
+    )
+    if project is None:
+        raise ApiError(404, "not_found", "Project not found.")
+    result = repository_importer().import_github_url(payload.github_url.strip())
+    project.github_owner = result.github_owner
+    project.github_repo = result.github_repo
+    project.repository_id = result.repository_id
+    project.imported_commit_sha = result.imported_commit_sha
+    db.commit()
+    db.refresh(project)
+    body = _my_project_dict(db, project)
+    body["file_count"] = result.file_count
+    return body
