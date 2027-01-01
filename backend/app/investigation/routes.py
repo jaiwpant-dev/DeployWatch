@@ -1,7 +1,10 @@
 """Investigation endpoints — frozen contract, real service.
 
-- ``POST /incidents/{id}/investigate`` -> 201 investigation (write,
-  ``X-Access-Key`` when configured). Runs correlation: incident ->
+- ``POST /incidents/{id}/investigate`` -> 201 investigation (write).
+  The project owner (bearer token) may run it for their own
+  incident; demo incidents stay access-key only, and another
+  user's incident answers 404 so ownership is never leaked.
+  Runs correlation: incident ->
   suspected deployment -> compare previous..suspected on GitHub ->
   changed files mapped on the engine flow graph -> snapshot citations
   -> honest confidence -> optional citation-validated LLM hypothesis.
@@ -21,11 +24,12 @@ no affected mapping or citations claimed.
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -33,7 +37,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.auth import optional_current_user
 from app.core.db import get_db
 from app.core.errors import ApiError
-from app.core.security import require_access_key
+from app.core.security import has_valid_access_key, require_access_key
 from app.deploywatch.engine_hook import ensure_project_snapshot
 from app.deploywatch.models import Deployment, Incident, Investigation, Monitor, Project
 from app.engine.config import get_engine_settings
@@ -176,13 +180,66 @@ def get_investigation(incident_id: str, db: DbSession, user: OptionalUser) -> di
     return _serialize(row)
 
 
-@router.post(
-    "/incidents/{incident_id}/investigate",
-    status_code=201,
-    dependencies=[Depends(require_access_key)],
-)
-async def investigate(incident_id: str, db: DbSession) -> dict:
-    incident = _get_incident(db, incident_id)
+# Owner-run investigations do a GitHub compare, a possible snapshot
+# re-import, and an optional LLM call, so they get a small per-user
+# budget (access-key/admin runs are exempt). In-memory like the
+# repo-import budget: enough for real incidents, not a bulk runner.
+_OWNER_RUN_LIMIT = 6
+_OWNER_RUN_WINDOW_SECONDS = 600.0
+_owner_runs: dict[str, list[float]] = {}
+
+
+def _check_owner_run_budget(user_id: str) -> None:
+    now = time.monotonic()
+    bucket = [
+        t for t in _owner_runs.get(user_id, [])
+        if now - t < _OWNER_RUN_WINDOW_SECONDS
+    ]
+    if len(bucket) >= _OWNER_RUN_LIMIT:
+        retry_after = max(
+            1, int(_OWNER_RUN_WINDOW_SECONDS - (now - bucket[0])) + 1
+        )
+        raise ApiError(
+            429,
+            "rate_limited",
+            "Too many investigation runs; retry in a few minutes.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    bucket.append(now)
+    _owner_runs[user_id] = bucket
+
+
+def _authorize_investigate(db, incident, user, x_access_key) -> None:
+    monitor = db.get(Monitor, incident.monitor_id)
+    project = db.get(Project, monitor.project_id) if monitor else None
+    if project is not None and project.owner_id is not None:
+        if user is not None and user.id == project.owner_id:
+            _check_owner_run_budget(user.id)
+            return
+        if has_valid_access_key(x_access_key):
+            return
+        # Another user's incident is "not found", exactly like the
+        # GET above: never leak that the incident exists.
+        raise ApiError(404, "not_found", "Incident not found.")
+    # Demo (owner-null) incidents keep the original access-key rule,
+    # including local-dev pass and public-mode 503 fail-closed.
+    require_access_key(x_access_key)
+
+
+@router.post("/incidents/{incident_id}/investigate", status_code=201)
+async def investigate(
+    incident_id: str,
+    db: DbSession,
+    user: OptionalUser,
+    x_access_key: str | None = Header(default=None, alias="X-Access-Key"),
+) -> dict:
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        # Preserve the old ordering for unknown ids: unauthorised
+        # callers get 401/503, authorised/local callers get 404.
+        require_access_key(x_access_key)
+        raise ApiError(404, "not_found", "Incident not found.")
+    _authorize_investigate(db, incident, user, x_access_key)
     try:
         evidence = await run_in_threadpool(_build, db, incident)
     except CompareError as exc:

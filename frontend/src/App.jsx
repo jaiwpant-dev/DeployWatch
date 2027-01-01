@@ -338,7 +338,7 @@ export default function App() {
         ))}
       </ul>
       {selectedIncident && (
-        <InvestigationPanel incident={selectedIncident} deployments={deployments}
+        <InvestigationPanel incident={selectedIncident} deployments={deployments} canRun={Boolean(user)}
           onHighlightPaths={setHighlightedPaths} onClose={() => setSelectedIncidentId(null)} />
       )}
       {highlightedPaths.length > 0 && (

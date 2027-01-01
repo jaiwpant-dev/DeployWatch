@@ -36,6 +36,22 @@ def require_access_key(
         raise ApiError(401, "unauthorized", "A valid X-Access-Key header is required.")
 
 
+def has_valid_access_key(x_access_key: str | None) -> bool:
+    """True only when a configured access key matches exactly.
+
+    Unlike require_access_key this never raises and never treats an
+    unconfigured key as a pass: callers combining access-key auth
+    with another credential (e.g. the project owner) must not let
+    "no key configured" silently authorise everyone.
+    """
+    expected = settings.access_key
+    return (
+        expected is not None
+        and x_access_key is not None
+        and secrets.compare_digest(x_access_key, expected)
+    )
+
+
 def require_cron_secret(
     x_cron_secret: str | None = Header(default=None, alias="X-Cron-Secret"),
 ) -> None:

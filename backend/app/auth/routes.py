@@ -7,6 +7,10 @@
 - ``GET /me/projects`` -> only the caller's projects, with health.
 - ``DELETE /me/projects/{id}`` -> owner-only delete (404 for demo or
   other users' projects, so ownership is never leaked or bypassed).
+- ``POST /me/projects/{id}/deployments`` -> owner records a deployment
+  of their own website (the access-key route stays admin/demo only);
+  without it a user project could never have a suspected deployment
+  for failure investigation to compare.
 
 Everything here fails closed with 503 until DEPLOYWATCH_AUTH_SECRET
 is configured (see app/core/auth.py). Public reads and the access-key
@@ -20,10 +24,11 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
+from datetime import UTC
 from typing import Annotated
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,6 +44,7 @@ from app.core.auth import (
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.ssrf import UnsafeUrlError, validate_public_url
+from app.deploywatch.deployments import create_deployment, smoke_in_background
 from app.deploywatch.models import Monitor, Project, User
 from app.deploywatch.routes import (
     delete_project_cascade,
@@ -48,11 +54,12 @@ from app.deploywatch.routes import (
 from app.deploywatch.schemas import (
     AuthLogin,
     AuthRegister,
+    DeploymentCreate,
     MyProjectCreate,
     RepositoryConnect,
     iso,
 )
-from app.deploywatch.services import project_health
+from app.deploywatch.services import deployment_dict, project_health
 from app.engine.importer import GitHubEngineImporter
 
 router = APIRouter(tags=["auth"])
@@ -372,3 +379,48 @@ def connect_my_repository(
     body = _my_project_dict(db, project)
     body["file_count"] = result.file_count
     return body
+
+
+@router.post("/me/projects/{project_id}/deployments", status_code=201)
+def record_my_deployment(
+    project_id: str,
+    payload: DeploymentCreate,
+    background: BackgroundTasks,
+    response: Response,
+    user: CurrentUser,
+    db: DbSession,
+) -> dict:
+    """Record a deployment of the caller's own website.
+
+    Owner-only (demo/other users' projects answer 404, like every
+    /me route). Same dedup + smoke behaviour as the access-key
+    route: re-recording the same SHA returns the existing
+    deployment with 200 and schedules no second smoke run. The
+    source is forced to "manual" — a user cannot forge webhook
+    provenance for their deployment record.
+    """
+    project = db.scalar(
+        select(Project).where(
+            Project.id == project_id, Project.owner_id == user.id
+        )
+    )
+    if project is None:
+        raise ApiError(404, "not_found", "Project not found.")
+    deployed_at = payload.deployed_at
+    if deployed_at is not None and deployed_at.tzinfo is None:
+        deployed_at = deployed_at.replace(tzinfo=UTC)
+    deployment, created = create_deployment(
+        db,
+        project,
+        commit_sha=payload.commit_sha,
+        source="manual",
+        branch=payload.branch,
+        note=payload.note,
+        message=payload.message,
+        deployed_at=deployed_at,
+    )
+    if created:
+        background.add_task(smoke_in_background, deployment.id)
+    else:
+        response.status_code = 200
+    return deployment_dict(deployment)
