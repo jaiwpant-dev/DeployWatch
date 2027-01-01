@@ -18,6 +18,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.auth.github_oauth import router as github_oauth_router
 from app.auth.routes import router as auth_router
 from app.core.config import settings
 from app.core.db import init_db
@@ -150,6 +151,7 @@ async def guardrails(request: Request, call_next):
 
 app.include_router(deploywatch_router)
 app.include_router(auth_router)
+app.include_router(github_oauth_router)
 app.include_router(engine_router)
 # Investigation service: correlation + cited evidence per contract.
 app.include_router(investigation_router)
