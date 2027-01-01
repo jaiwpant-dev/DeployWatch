@@ -52,6 +52,16 @@ def _ensure_user_project_columns() -> None:
                         "INTEGER NOT NULL DEFAULT 0"
                     )
                 )
+        # Alembic 0007 columns, same auto-deploy guard as above.
+        for column, ddl in (
+            ("github_installation_id", "BIGINT"),
+            ("github_login", "VARCHAR(100)"),
+        ):
+            if column not in user_columns:
+                with engine.begin() as connection:
+                    connection.execute(
+                        text(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
+                    )
     if "projects" not in inspector.get_table_names():
         return
     columns = {c["name"]: c for c in inspector.get_columns("projects")}

@@ -93,4 +93,13 @@ export const api = {
   deleteMyProject: (id) => request(`/me/projects/${id}`, { auth: true, method: "DELETE" }),
   recordMyDeployment: (id, commitSha) =>
     post(`/me/projects/${id}/deployments`, { commit_sha: commitSha }, { auth: true }),
+  // One-click GitHub connect (GitHub App): status carries the install
+  // URL; after installing, repositories lists what the user granted
+  // and connect creates project + monitor in one step. Webhooks then
+  // arrive automatically — no secret for the user to copy.
+  githubStatus: () => request("/me/github/status", { auth: true }),
+  githubRepositories: () => request("/me/github/repositories", { auth: true }),
+  githubConnect: (fullName, productionUrl, name) =>
+    post("/me/github/connect", { full_name: fullName, production_url: productionUrl, ...(name ? { name } : {}) }, { auth: true }),
+  githubDisconnect: () => post("/me/github/disconnect", {}, { auth: true }),
 };

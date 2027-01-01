@@ -74,6 +74,12 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [removingId, setRemovingId] = useState(null);
   const [deploySha, setDeploySha] = useState({});
   const [recordingId, setRecordingId] = useState(null);
+  const [github, setGithub] = useState(null);
+  const [githubRepos, setGithubRepos] = useState(null);
+  const [githubRepo, setGithubRepo] = useState("");
+  const [githubUrl, setGithubUrl] = useState("");
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubError, setGithubError] = useState("");
 
   const signOut = useCallback((message = "") => {
     // Revoke server-side too; local clear happens regardless.
@@ -120,6 +126,64 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   useEffect(() => {
     if (user) loadMine();
   }, [user, loadMine]);
+
+  const loadGithub = useCallback(async () => {
+    try {
+      const status = await api.githubStatus();
+      setGithub(status);
+      if (status.connected) {
+        const body = await api.githubRepositories();
+        setGithubRepos(body.repositories || []);
+      } else {
+        setGithubRepos(null);
+      }
+    } catch {
+      // Honest absence: the manual add-website flow below still works.
+      setGithub({ configured: false, connected: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) loadGithub();
+  }, [user, loadGithub]);
+
+  async function connectGithubRepo(event) {
+    event.preventDefault();
+    setGithubError("");
+    const url = normalizeUrl(githubUrl);
+    if (!githubRepo) { setGithubError("Choose a repository first."); return; }
+    if (!url) { setGithubError("Enter the production URL for this repository."); return; }
+    setGithubBusy(true);
+    try {
+      const created = await api.githubConnect(githubRepo, url);
+      setGithubUrl("");
+      await loadMine();
+      onProjectsChanged?.();
+      onToast?.(`“${created.name}” connected.`);
+      setNotice(created.code_map_imported
+        ? `“${created.name}” connected — deployments will appear automatically on every push, and its code map is ready.`
+        : `“${created.name}” connected — deployments will appear automatically on every push. Code map import is not available for this repository yet.`);
+    } catch (err) {
+      if (err?.status === 401) { signOut("Your session has expired. Please sign in again."); return; }
+      setGithubError(friendlyError(err, "Could not connect this repository. Please retry."));
+    } finally {
+      setGithubBusy(false);
+    }
+  }
+
+  async function disconnectGithub() {
+    setGithubBusy(true);
+    setGithubError("");
+    try {
+      setGithub(await api.githubDisconnect());
+      setGithubRepos(null);
+      setNotice("GitHub disconnected from this account. Existing websites keep being monitored; uninstall the app on GitHub to fully remove access.");
+    } catch (err) {
+      setGithubError(friendlyError(err, "Could not disconnect GitHub. Please retry."));
+    } finally {
+      setGithubBusy(false);
+    }
+  }
 
   async function submitAuth(event) {
     event.preventDefault();
@@ -323,6 +387,77 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
           <button type="button" className="ghost" onClick={() => signOut("Signed out.")}>Log out</button>
         </div>
         {notice && <div className="banner banner-ok" role="status">{notice}</div>}
+      </section>
+
+      <section className="card account-card">
+        <div className="card-head">
+          <div>
+            <h3>Connect GitHub</h3>
+            <p className="muted small">
+              One click: install DeployWatch on the repositories you choose and
+              deployments appear automatically on every push — no webhook secret
+              to copy, ever.
+            </p>
+          </div>
+          {github?.connected && (
+            <button type="button" className="ghost" disabled={githubBusy} onClick={disconnectGithub}>
+              Disconnect
+            </button>
+          )}
+        </div>
+        {githubError && <div className="banner banner-error" role="alert">{githubError}</div>}
+        {github === null && <SkeletonRows label="Loading GitHub connection" />}
+        {github !== null && !github.configured && (
+          <p className="muted small">
+            One-click GitHub connect is not enabled on this deployment yet.
+            Add your website manually below — a public repository URL still
+            enables its code map.
+          </p>
+        )}
+        {github !== null && github.configured && !github.connected && (
+          <a className="primary" href={github.install_url}>
+            Connect GitHub
+          </a>
+        )}
+        {github?.connected && (
+          <>
+            <p className="muted small">
+              Connected as {github.github_login || "your GitHub account"}.
+              Pick a repository and its production URL:
+            </p>
+            <form className="form add-site-form" onSubmit={connectGithubRepo} noValidate>
+              <div className="field">
+                <label htmlFor="github-repo">Repository</label>
+                <select id="github-repo" value={githubRepo} disabled={atLimit}
+                  onChange={(e) => {
+                    setGithubRepo(e.target.value);
+                    const repo = (githubRepos || []).find((r) => r.full_name === e.target.value);
+                    if (repo?.homepage && !githubUrl) setGithubUrl(repo.homepage);
+                  }}>
+                  <option value="">Choose a repository…</option>
+                  {(githubRepos || []).map((repo) => (
+                    <option key={repo.full_name} value={repo.full_name}>
+                      {repo.full_name}{repo.private ? " (private)" : ""}
+                    </option>
+                  ))}
+                </select>
+                {githubRepos !== null && githubRepos.length === 0 && (
+                  <span className="muted small">No repositories granted yet — add some to the DeployWatch app on GitHub, then refresh.</span>
+                )}
+              </div>
+              <div className="field">
+                <label htmlFor="github-url">Production URL</label>
+                <input id="github-url" value={githubUrl} inputMode="url" disabled={atLimit}
+                  onChange={(e) => setGithubUrl(e.target.value)}
+                  placeholder="https://example.com" />
+              </div>
+              <button type="submit" className="primary btn-loading" disabled={githubBusy || atLimit} aria-busy={githubBusy}>
+                {githubBusy && <span className="spinner" aria-hidden="true" />}
+                {githubBusy ? "Connecting…" : "Connect repository"}
+              </button>
+            </form>
+          </>
+        )}
       </section>
 
       <section className="card account-card">
