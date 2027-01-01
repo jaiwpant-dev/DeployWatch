@@ -66,6 +66,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [mineError, setMineError] = useState("");
   const [siteName, setSiteName] = useState("");
   const [siteUrl, setSiteUrl] = useState("");
+  const [siteRepo, setSiteRepo] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState("");
   const [siteFieldErrors, setSiteFieldErrors] = useState({});
@@ -166,13 +167,22 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
     }
     setAdding(true);
     try {
-      const created = await api.createMyProject(name, url);
+      const repo = siteRepo.trim();
+      if (repo && !/^https:\/\/(www\.)?github\.com\/[^/\s]+\/[^/\s]+/.test(repo)) {
+        setSiteFieldErrors({ repo: "Paste a public GitHub repository URL, or leave this blank and connect later from Code Maps." });
+        document.getElementById("site-repo")?.focus();
+        return;
+      }
+      const created = await api.createMyProject(name, url, repo || undefined);
       setSiteName("");
       setSiteUrl("");
+      setSiteRepo("");
       await loadMine();
       onProjectsChanged?.();
       onToast?.(`“${created.name}” added for monitoring.`);
-      setNotice(`“${created.name}” added. Its first check runs within about five minutes; health stays unknown until then.`);
+      setNotice(created.github_owner
+        ? `“${created.name}” added with repository ${created.github_owner}/${created.github_repo} connected — open Code Maps to see its dependency map.`
+        : `“${created.name}” added. Its first check runs within about five minutes; health stays unknown until then.`);
     } catch (err) {
       if (err?.status === 401) {
         signOut("Your session has expired. Please sign in again.");
@@ -319,6 +329,16 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
             <span id="site-url-hint" className="muted small">Public http(s) URLs only. If you omit the scheme, https:// is assumed.</span>
             {siteFieldErrors.url && <span id="site-url-error" className="field-error" role="alert">{siteFieldErrors.url}</span>}
           </div>
+          <div className="field">
+            <label htmlFor="site-repo">GitHub repository (optional)</label>
+            <input id="site-repo" value={siteRepo}
+              aria-invalid={siteFieldErrors.repo ? "true" : undefined}
+              aria-describedby={siteFieldErrors.repo ? "site-repo-error site-repo-hint" : "site-repo-hint"}
+              onChange={(e) => { setSiteRepo(e.target.value); setSiteFieldErrors((c) => ({ ...c, repo: "" })); }}
+              placeholder="https://github.com/owner/repository" inputMode="url" disabled={atLimit} />
+            <span id="site-repo-hint" className="muted small">Public repositories only — connecting enables the Code Maps dependency map. You can also connect later from Code Maps.</span>
+            {siteFieldErrors.repo && <span id="site-repo-error" className="field-error" role="alert">{siteFieldErrors.repo}</span>}
+          </div>
           {addError && <div className="banner banner-error" role="alert">{addError}</div>}
           {atLimit && (
             <p className="muted small">
@@ -327,7 +347,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
           )}
           <button type="submit" className="primary btn-loading" disabled={adding || atLimit} aria-busy={adding}>
             {adding && <span className="spinner" aria-hidden="true" />}
-            {adding ? "Adding website…" : "Add website"}
+            {adding ? (siteRepo.trim() ? "Importing repository…" : "Adding website…") : "Add website"}
           </button>
         </form>
       </section>
@@ -353,6 +373,9 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
                   <div className="my-site-main">
                     <strong>{project.name}</strong>
                     <a href={project.production_url} target="_blank" rel="noreferrer">{project.production_url}</a>
+                    {project.github_owner && project.github_repo && (
+                      <span className="muted small">Repo connected: {project.github_owner}/{project.github_repo}</span>
+                    )}
                     <span className="muted small">
                       {checked
                         ? `Uptime (24h) ${project.health.uptime_24h}%`
