@@ -76,6 +76,8 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [recordingId, setRecordingId] = useState(null);
 
   const signOut = useCallback((message = "") => {
+    // Revoke server-side too; local clear happens regardless.
+    api.logout().catch(() => {});
     clearToken();
     setMine(null);
     setLimit(null);

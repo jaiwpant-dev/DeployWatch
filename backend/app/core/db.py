@@ -42,6 +42,16 @@ def _ensure_user_project_columns() -> None:
     when missing; it never drops or rewrites data.
     """
     inspector = inspect(engine)
+    if "users" in inspector.get_table_names():
+        user_columns = {c["name"] for c in inspector.get_columns("users")}
+        if "token_version" not in user_columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN token_version "
+                        "INTEGER NOT NULL DEFAULT 0"
+                    )
+                )
     if "projects" not in inspector.get_table_names():
         return
     columns = {c["name"]: c for c in inspector.get_columns("projects")}
