@@ -37,6 +37,17 @@ from app.investigation.routes import router as investigation_router
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     init_db()
+    # Production only (cron secret set): self-schedule due checks so a
+    # missed external cron slot cannot skip a checking window.
+    if settings.cron_secret:
+        from app.deploywatch.checker import start_self_scheduler, stop_self_scheduler
+
+        start_self_scheduler()
+        try:
+            yield
+        finally:
+            stop_self_scheduler()
+        return
     yield
 
 

@@ -55,6 +55,41 @@ _run_lock = threading.Lock()
 # well inside the workflow curl timeout even with sleeping targets.
 RUN_BUDGET_SECONDS = 240.0
 SUCCESS_THRESHOLD = 2
+# Self-scheduler: external cron (QStash) slots occasionally miss/delay,
+# which used to skip a whole 5-minute window (10-21 min gaps). While the
+# process is awake (QStash keepalive hits it every ~5 min), this thread
+# wakes every 30s and runs due checks itself, so a missed external slot
+# no longer skips checks. run_due_checks' lock + due-window guard make
+# overlap with the external trigger harmless (no duplicates).
+_scheduler_stop = threading.Event()
+_scheduler_thread: threading.Thread | None = None
+
+
+def _scheduler_loop() -> None:
+    from app.core.db import SessionLocal
+
+    while not _scheduler_stop.wait(30):
+        try:
+            with SessionLocal() as db:
+                run_due_checks(db)
+        except Exception:
+            logger.exception("self-scheduler checker run failed")
+
+
+def start_self_scheduler() -> None:
+    global _scheduler_thread
+    if _scheduler_thread and _scheduler_thread.is_alive():
+        return
+    _scheduler_stop.clear()
+    _scheduler_thread = threading.Thread(
+        target=_scheduler_loop, name="checker-self-scheduler", daemon=True
+    )
+    _scheduler_thread.start()
+    logger.info("checker self-scheduler started (30s tick)")
+
+
+def stop_self_scheduler() -> None:
+    _scheduler_stop.set()
 
 
 def _snapshot(check: Check) -> dict:
