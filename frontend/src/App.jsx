@@ -118,26 +118,37 @@ export default function App() {
     setTimeout(() => setToasts((cur) => cur.filter((t) => t.id !== id)), 4500);
   }, []);
   const [user, setUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(() => !getToken());
   // Restore a saved session: token in localStorage -> GET /auth/me.
   // Only a definite 401 clears the token; a network/cold-start error
   // keeps it so opening My Websites can retry instead of logging out.
   useEffect(() => {
-    if (!getToken()) return;
+    if (!getToken()) { setAuthChecked(true); return; }
     let cancelled = false;
     api.me()
       .then((body) => { if (!cancelled) setUser(body.user); })
-      .catch((err) => { if (!cancelled && err?.status === 401) clearToken(); });
+      .catch((err) => { if (!cancelled && err?.status === 401) clearToken(); })
+      .finally(() => { if (!cancelled) setAuthChecked(true); });
     return () => { cancelled = true; };
+  }, []);
+  const handleAuthChange = useCallback((nextUser) => {
+    // Switching identity must never flash the previous workspace:
+    // demo projects disappear on sign-in, own projects on sign-out.
+    setProjects(null); setSelectedId(null); setDetail(null);
+    setMonitors([]); setIncidents([]); setDeployments([]);
+    setUser(nextUser); setAuthChecked(true);
   }, []);
   const [range, setRange] = useState("24h");
   const [, setNowTick] = useState(0);
   useEffect(() => { const t = setInterval(() => setNowTick((v) => v + 1), 30000); return () => clearInterval(t); }, []);
 
   const loadProjects = useCallback(async () => {
-    const body = await api.listProjects();
+    // Signed-in users see only their own websites. The public demo
+    // workspace is for signed-out visitors evaluating DeployWatch.
+    const body = user ? await api.listMyProjects() : await api.listProjects();
     setProjects(body.projects);
     setSelectedId((cur) => (cur && body.projects.some((p) => p.id === cur) ? cur : body.projects[0]?.id || null));
-  }, []);
+  }, [user]);
   // Guard against out-of-order responses when switching projects fast:
   // only the latest selection may write detail/monitors/deployments, so
   // e.g. the land project can never show another project's deployments.
@@ -167,7 +178,7 @@ export default function App() {
     } finally { setLoading(false); }
   }, [loadProjects, pushToast]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { if (authChecked) refresh(); }, [refresh, authChecked]);
   useEffect(() => {
     setSelectedIncidentId(null); setHighlightedPaths([]); setSelectedDeployment(null);
     // Clear the previous project's data immediately: showing its
@@ -387,7 +398,7 @@ export default function App() {
           <button type="button" className="ghost" onClick={() => refresh(true)}><Icon name="refresh" size={15} /> Refresh</button>
         </div>
         <div className="workspace">
-          <span className="workspace-label">Workspace</span>
+          <span className="workspace-label">{user ? "Your workspace" : "Demo workspace"}</span>
           {(projects || []).length === 0
             ? <span className="muted small">{loading ? "Loading…" : "No projects yet"}</span>
             : (projects || []).map((p) => (
@@ -453,6 +464,9 @@ export default function App() {
         </header>
 
         <main className="content">
+          {!user && authChecked && view !== "account" && (
+            <div className="banner" role="note">You are viewing the public demo workspace. <button type="button" className="link-btn" onClick={() => setView("account")}>Sign in</button> to monitor only your own websites.</div>
+          )}
           {error && <div className="banner banner-error" role="alert">{error} <button type="button" className="link-btn" onClick={() => setError("")}>Dismiss</button></div>}
 
           {view === "not-found" && (
@@ -463,7 +477,7 @@ export default function App() {
           )}
           {view === "overview" && (loading || detailLoading || (!detail && (projects || []).length > 0)) && !error && <OverviewSkeleton />}
           {view === "overview" && !loading && !detailLoading && !detail && (projects || []).length === 0 && !error && (
-            <section className="card"><p className="muted">No projects are available yet.</p></section>
+            <section className="card"><EmptyState title={user ? "Add your first website" : "No demo projects yet"}>{user ? "Your workspace is empty. Add a website to start monitoring it." : "Demo projects will appear here once they are available."}</EmptyState>{user && <button type="button" className="primary" onClick={() => setView("account")}>Add your website</button>}</section>
           )}
           {view === "overview" && detail && !detailLoading && (
             <>
@@ -624,11 +638,11 @@ export default function App() {
             <>
               <h1 className="page-title">Projects</h1>
               <section className="card">
-                <div className="card-head"><h3>All projects</h3>
+                <div className="card-head"><h3>{user ? "Your projects" : "Demo projects"}</h3>
                   <button type="button" className="ghost" onClick={() => refresh(true)}>Refresh</button></div>
                 {loading && <SkeletonRows label="Loading projects" />}
                 {(projects || []).length === 0 && !loading && (
-                  <EmptyState title="No projects yet">Projects will appear here once they are available.</EmptyState>
+                  <EmptyState title={user ? "No websites yet" : "No demo projects yet"}>{user ? "Add your first website from My Websites." : "Demo projects will appear here once they are available."}</EmptyState>
                 )}
                 <ul className="project-list">
                   {(projects || []).map((p) => (
@@ -719,7 +733,7 @@ export default function App() {
               <h1 className="page-title">My Websites</h1>
               <AccountPanel
                 user={user}
-                onAuthChange={setUser}
+                onAuthChange={handleAuthChange}
                 onProjectsChanged={refresh}
                 onToast={pushToast}
                 onOpenProject={(id) => { setSelectedId(id); setView("overview"); refresh(); }}

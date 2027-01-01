@@ -29,10 +29,10 @@ export function clearToken() {
 async function request(path, options = {}) {
   const { auth = false, ...fetchOptions } = options;
   const headers = { "Content-Type": "application/json", ...(fetchOptions.headers || {}) };
-  if (auth) {
-    const token = getToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
+  // Always send a saved session when present: owner-only project
+  // reads use optional auth, while demo reads stay public.
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   let response;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 90000);
