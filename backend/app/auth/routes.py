@@ -57,9 +57,14 @@ CurrentUser = Annotated[User, Depends(require_current_user)]
 # projects do not count against anyone.
 USER_PROJECT_LIMIT = 3
 
-# Failed-login throttle per (client IP, email): credential stuffing
-# against one account slows to a crawl, while other accounts/IPs are
-# unaffected. In-process state matches the single-instance free-tier
+# Failed-login throttle per account email: credential stuffing
+# against one account slows to a crawl, while other accounts are
+# unaffected. Keyed by email only because the client IP seen behind
+# the hosting proxy rotates between requests (live-verified: an
+# IP-keyed bucket never filled), which made the limit a no-op in
+# production. Trade-off: an attacker can lock an account for the
+# 15-minute window; that is preferable to unlimited guessing.
+# In-process state matches the single-instance free-tier
 # deployment (same assumption as the write rate limit in main.py).
 _LOGIN_FAILURE_LIMIT = 5
 _LOGIN_FAILURE_WINDOW_SECONDS = 900.0
@@ -81,8 +86,8 @@ def _auth_response(user: User) -> dict:
 
 
 def _login_throttle_key(request: Request, email: str) -> tuple[str, str]:
-    client = request.client.host if request.client else "unknown"
-    return (client, email)
+    # Email only: proxy client IPs rotate per request in production.
+    return ("account", email.strip().lower())
 
 
 def _check_login_throttle(key: tuple[str, str]) -> None:
