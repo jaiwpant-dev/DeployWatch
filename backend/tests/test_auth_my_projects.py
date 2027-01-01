@@ -83,8 +83,8 @@ def test_login_failures_are_indistinguishable_and_throttled(client) -> None:
     assert wrong.json() == unknown.json()
     assert wrong.json()["error"]["code"] == "invalid_credentials"
 
-    # Repeated failures against one account throttle to 429.
-    for _ in range(9):
+    # Five failures against one account throttle to 429 (1 above + 4).
+    for _ in range(4):
         client.post(
             "/auth/login",
             json={"email": "real@example.com", "password": "wrong-password-1"},
@@ -95,6 +95,13 @@ def test_login_failures_are_indistinguishable_and_throttled(client) -> None:
     )
     assert throttled.status_code == 429
     assert throttled.json()["error"]["code"] == "rate_limited"
+    assert 0 < int(throttled.headers["retry-after"]) <= 900
+    # A different account from the same client is unaffected.
+    other = client.post(
+        "/auth/login",
+        json={"email": "ghost@example.com", "password": "wrong-password-1"},
+    )
+    assert other.status_code == 401
 
 
 def test_unauthenticated_tampered_and_expired_tokens_rejected(client) -> None:
