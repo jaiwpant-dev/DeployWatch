@@ -51,3 +51,44 @@ def test_health_median_p95_excludes_cold_starts(client, project, db_session) -> 
     assert health["latency_p95_ms"] == 400  # cold start excluded from the band
     assert health["uptime_24h"] == 100.0
     assert health["state"] == "up"
+
+
+def test_internal_due_checks_run_before_smoke_sweep(client, monkeypatch) -> None:
+    """Regression: sweep-first could starve a checking cycle.
+
+    The sweep is synchronous with retry delays/timeouts; running it
+    before due checks delayed (or, on trigger timeout, skipped) the
+    checks that open incidents for a new down website.
+    """
+    order = []
+    monkeypatch.setattr(
+        "app.deploywatch.routes.run_due_checks",
+        lambda db: order.append("checks")
+        or {"checked": 0, "opened_incidents": 0, "closed_incidents": 0},
+    )
+    monkeypatch.setattr(
+        "app.deploywatch.routes.sweep_pending_smoke",
+        lambda db: order.append("sweep") or {},
+    )
+    resp = client.post(
+        "/internal/run-due-checks", headers={"X-Cron-Secret": "test-cron-secret"}
+    )
+    assert resp.status_code == 200
+    assert order == ["checks", "sweep"]
+
+
+def test_internal_sweep_failure_does_not_mask_checks(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.deploywatch.routes.run_due_checks",
+        lambda db: {"checked": 2, "opened_incidents": 1, "closed_incidents": 0},
+    )
+
+    def _boom(db):
+        raise RuntimeError("sweep exploded")
+
+    monkeypatch.setattr("app.deploywatch.routes.sweep_pending_smoke", _boom)
+    resp = client.post(
+        "/internal/run-due-checks", headers={"X-Cron-Secret": "test-cron-secret"}
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"checked": 2, "opened_incidents": 1, "closed_incidents": 0}

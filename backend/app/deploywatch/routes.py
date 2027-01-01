@@ -696,10 +696,19 @@ async def github_webhook(
 def internal_run_due_checks(db: DbSession) -> dict:
     """External cron trigger: due monitor checks + durable smoke sweep.
 
-    The smoke sweep runs first so a deployment whose background task
-    was lost to a restart/sleep gets its verdict without waiting
-    behind a batch of slow due checks. The response keeps the frozen
-    contract shape exactly; sweep counts are internal for now.
+    Due checks run FIRST: they drive monitor state and incidents, and
+    the sweep (batch of deployments, each with retry delays and up to
+    the per-check timeout) could otherwise delay or, if the trigger
+    client times out, effectively skip a whole checking cycle — a new
+    down website then stays unchecked and no incident opens. The
+    sweep still runs in the same trigger, after the checks; a sweep
+    failure must not mask the completed check results. The response
+    keeps the frozen contract shape exactly; sweep counts are
+    internal for now.
     """
-    sweep_pending_smoke(db)
-    return run_due_checks(db)
+    result = run_due_checks(db)
+    try:
+        sweep_pending_smoke(db)
+    except Exception:  # noqa: BLE001 - sweep is rescue work; checks already committed
+        db.rollback()
+    return result
