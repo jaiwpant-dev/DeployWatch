@@ -270,7 +270,7 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
             dragRef.current = null;
         }} onPointerLeave={() => {
             dragRef.current = null;
-        }}}>
+        }}>
         <svg width="100%" height="100%" role="img" aria-label="Codebase flowchart">
           <defs>
             <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
