@@ -5,7 +5,7 @@ import { useMemo } from "react";
 // Honesty rules (same as the backend health summary):
 // - Only regular checks count. Smoke checks (is_smoke) never enter
 //   health or latency evidence.
-// - Up is mint, down is red, and unknown is grey: no checks yet, a
+// - Up is green, down is red, and unknown is grey: no checks yet, a
 //   single check, and gaps where the checker did not run are shown
 //   as grey, never interpolated into a healthy-looking line.
 // - Latency uses successful, non-cold-start checks only; failed and
@@ -88,7 +88,7 @@ export function HealthGraph({ checks, rangeLabel = "selected range" }) {
     }
   }
   // Markers: every failed check, plus the latest check. Successful
-  // checks are the mint line itself; marking all of them would bury it.
+  // checks are the green line itself; marking all of them would bury it.
   const markers = data.filter((c, i) => !c.ok || i === data.length - 1);
 
   const summary = `Health from ${data.length} real checks in the ${rangeLabel}: `
