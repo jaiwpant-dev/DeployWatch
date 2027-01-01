@@ -5,20 +5,21 @@ import { HealthGraph, LatencyStats } from "./HealthGraph.jsx";
 import EngineMapPage from "./EngineMapPage.jsx";
 import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
+import { EmptyState, Icon, SkeletonRows, Toasts } from "./ui.jsx";
 
-// DeployWatch shell — approved design (both developers): pure black,
-// flat, calm professional developer-tool look, thin grey borders,
-// white text, green only for healthy status. No glow/gradient/glass.
+// DeployWatch shell — dark navy/charcoal, flat, calm professional
+// developer-tool look, teal/cyan accent, semantic status colours.
+// No glow/gradient/glass.
 // Real API data only; health is honest unknown until checks run.
 
 const NAV = [
-  ["overview", "Overview", "⌂"],
-  ["projects", "Projects", "▦"],
-  ["code-maps", "Code Maps", "⑂"],
-  ["deployments", "Deployments", "➤"],
-  ["issues", "Issues", "◎"],
-  ["repository", "Repository", "⑃"],
-  ["account", "My Websites", "▣"],
+  ["overview", "Overview"],
+  ["projects", "Projects"],
+  ["code-maps", "Code Maps"],
+  ["deployments", "Deployments"],
+  ["issues", "Issues"],
+  ["repository", "Repository"],
+  ["account", "My Websites"],
 ];
 
 function fmtTime(v) {
@@ -104,6 +105,14 @@ export default function App() {
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
   const [query, setQuery] = useState("");
+  const [navOpen, setNavOpen] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const toastId = useRef(0);
+  const pushToast = useCallback((message, kind = "ok") => {
+    const id = ++toastId.current;
+    setToasts((cur) => [...cur.slice(-2), { id, message, kind }]);
+    setTimeout(() => setToasts((cur) => cur.filter((t) => t.id !== id)), 4500);
+  }, []);
   const [user, setUser] = useState(null);
   // Restore a saved session: token in localStorage -> GET /auth/me.
   // Only a definite 401 clears the token; a network/cold-start error
@@ -143,12 +152,16 @@ export default function App() {
       if (detailRequest.current === requestId) setDetailLoading(false);
     }
   }, []);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (announce = false) => {
     setError("");
-    try { await loadProjects(); }
-    catch (err) { setError(err.message); setProjects([]); }
-    finally { setLoading(false); }
-  }, [loadProjects]);
+    try {
+      await loadProjects();
+      if (announce) pushToast("Dashboard data refreshed.");
+    } catch (err) {
+      setError(err.message); setProjects([]);
+      if (announce) pushToast("Refresh failed. Check the error above.", "error");
+    } finally { setLoading(false); }
+  }, [loadProjects, pushToast]);
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
@@ -176,13 +189,14 @@ export default function App() {
         e.preventDefault(); document.getElementById("global-search")?.focus();
       }
       if (e.key === "Escape") {
-        if (query) { setQuery(""); document.getElementById("global-search")?.blur(); }
+        if (navOpen) setNavOpen(false);
+        else if (query) { setQuery(""); document.getElementById("global-search")?.blur(); }
         else if (selectedIncidentId) setSelectedIncidentId(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [query, selectedIncidentId]);
+  }, [query, selectedIncidentId, navOpen]);
 
 
   const rangeLabel = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" }[range] || "selected range";
@@ -221,7 +235,7 @@ export default function App() {
   const monitorSection = detail && (
     <section className="card">
       <div className="card-head"><h3>Monitors</h3><span className="muted small">{monitors.length} configured · last check shown per monitor</span></div>
-      {monitors.length === 0 && <p className="muted">No monitors are configured for this project yet.</p>}
+      {monitors.length === 0 && <EmptyState title="No monitors configured">Monitors for this project will appear here once configured.</EmptyState>}
       <ul className="rows">
         {monitors.map((m) => (
           <li key={m.id}>
@@ -267,7 +281,7 @@ export default function App() {
     <section className="card">
       <div className="card-head"><h3>Incidents</h3>
         <span className="muted small">{incidents.length === 0 ? "None recorded" : `${openIncidents.length} open · ${incidents.length} total`}</span></div>
-      {incidents.length === 0 && <p className="muted">No incidents recorded. An incident opens after two consecutive failed checks and closes after two consecutive successes.</p>}
+      {incidents.length === 0 && <EmptyState title="No incidents recorded">An incident opens after two consecutive failed checks and closes after two consecutive successes.</EmptyState>}
       <ul className="rows">
         {incidents.map((incident) => (
           <li key={incident.id} className="incident-row">
@@ -296,11 +310,12 @@ export default function App() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      {navOpen && <button type="button" className="nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
+      <aside className={navOpen ? "sidebar open" : "sidebar"} aria-label="Sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">D</span>
           <div className="brand-text"><strong className="truncate">DeployWatch</strong><span className="truncate">Powered by CodeSense engine</span></div>
-          <span className="brand-chevron" aria-hidden="true">⌄</span>
+          <button type="button" className="drawer-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}><Icon name="close" /></button>
         </div>
         <label className="project-switcher">
           <span className="muted small">Project</span>
@@ -308,10 +323,10 @@ export default function App() {
             {(projects || []).length === 0 && <option value="">No projects yet</option>}
             {(projects || []).map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
           </select>
-          <span aria-hidden="true">⇅</span>
+          <Icon name="swap" size={15} />
         </label>
           <div className="search-wrap sidebar-search">
-            <span aria-hidden="true">⌕</span>
+            <Icon name="search" size={16} />
             <input id="global-search" value={query} onChange={(e) => setQuery(e.target.value)}
               placeholder="Search projects, deployments, monitors…" aria-label="Global search" />
             <kbd>⌘K</kbd>
@@ -328,9 +343,9 @@ export default function App() {
             )}
           </div>
         <nav aria-label="Primary">
-          {NAV.map(([id, label, icon]) => (
+          {NAV.map(([id, label]) => (
             <button key={id} type="button" className={view === id ? "nav-item active" : "nav-item"} aria-current={view === id ? "page" : undefined}
-              onClick={() => setView(id)}><span aria-hidden="true">{icon}</span>{label}</button>
+              onClick={() => { setView(id); setNavOpen(false); }}><Icon name={id} />{label}</button>
           ))}
         </nav>
         <div className="workspace">
@@ -375,6 +390,8 @@ export default function App() {
 
       <div className="main-col">
         <header className="topbar">
+          <button type="button" className="icon-btn menu-btn" aria-label="Open navigation"
+            aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" /></button>
           <div className="topbar-title"><strong>{detail?.name || "DeployWatch"}</strong><span className="muted small"> {statusLabel}</span></div>
           <div className="top-actions">
             <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range" className="range-select">
@@ -383,14 +400,14 @@ export default function App() {
               <option value="30d">Last 30 days</option>
             </select>
             <button type="button" className="ghost" onClick={() => setView("issues")}>View issues</button>
-            <button type="button" className="white-btn" onClick={refresh}>↻ Refresh</button>
+            <button type="button" className="white-btn" onClick={() => refresh(true)}><Icon name="refresh" size={15} /> Refresh</button>
             <button type="button" className="ghost account-btn" onClick={() => setView("account")}
               title={user ? `Signed in as ${user.email}` : "Sign in to monitor your own website"}>
               {user ? <span className="truncate">{user.email}</span> : "Sign in"}
             </button>
             <button type="button" className="icon-btn" title={totalOpenIncidents > 0 ? `${totalOpenIncidents} open incident${totalOpenIncidents === 1 ? "" : "s"} across all projects` : "No open incidents"}
               aria-label={totalOpenIncidents > 0 ? `Issues, ${totalOpenIncidents} open across all projects` : "Issues, no open incidents"} onClick={openBell}>
-              🔔{totalOpenIncidents > 0 && <span className="bell-badge">{totalOpenIncidents}</span>}
+              <Icon name="bell" />{totalOpenIncidents > 0 && <span className="bell-badge">{totalOpenIncidents}</span>}
             </button>
           </div>
         </header>
@@ -430,7 +447,7 @@ export default function App() {
                   <section className="kpi-row" aria-label="Key metrics">
                     <div className="card kpi"><span>Services monitored{detail ? ` · ${detail.name}` : ""}</span><strong>{loading || !detail ? "—" : monitors.length}</strong></div>
                     <div className="card kpi"><span>Latest deployment</span>
-                      <strong>{shortSha(detail?.latest_deployment?.commit_sha)} {detail?.latest_deployment && <small className={detail.latest_deployment.smoke_status === "failed" ? "down" : "up"}>●</small>}</strong></div>
+                      <strong>{shortSha(detail?.latest_deployment?.commit_sha)} {detail?.latest_deployment && <small className={detail.latest_deployment.smoke_status === "failed" ? "dot dot-red" : "dot dot-green"} aria-hidden="true" />}</strong></div>
                     <div className="card kpi"><span>Uptime (24h)</span><strong>{fmtPct(health?.uptime_24h)}{notCheckedYet && <small className="muted"> not checked yet</small>}</strong></div>
                     <div className="card kpi"><span>Open incidents</span><strong>{loading || !detail ? "—" : (health?.open_incidents ?? openIncidents.length)} <small className="muted">{openIncidents.length > 0 ? "Investigate" : notCheckedYet ? "Unknown" : "All clear"}</small></strong></div>
                   </section>
@@ -482,8 +499,8 @@ export default function App() {
               )}
               <div className="bottom-grid">
                 <section className="card deployments-table-card">
-                  <div className="card-head"><h3><span className="head-icon">➤</span> Recent deployments</h3>
-                    <button type="button" className="link-btn" onClick={() => setView("deployments")}>View all →</button></div>
+                  <div className="card-head"><h3><span className="head-icon"><Icon name="deployments" size={16} /></span> Recent deployments</h3>
+                    <button type="button" className="link-btn" onClick={() => setView("deployments")}>View all</button></div>
                   <div className="table-wrap"><table className="deploy-table">
                     <thead><tr><th>Status</th><th>Service</th><th>Version</th><th>Commit</th><th>Environment</th><th>Duration</th><th>Time</th></tr></thead>
                     <tbody>
@@ -492,13 +509,13 @@ export default function App() {
                       )}
                       {deployments.slice(0, 8).map((d) => (
                         <tr key={d.id}>
-                          <td><SmokeBadge status={d.smoke_status} /></td>
-                          <td>{detail?.name || "—"}</td>
-                          <td>{d.branch || "—"}</td>
-                          <td><code>{shortSha(d.commit_sha)}</code></td>
-                          <td>{d.source || "—"}</td>
-                          <td>{d.smoke_attempts ? `${d.smoke_attempts} smoke attempt${d.smoke_attempts === 1 ? "" : "s"}` : "—"}</td>
-                          <td>{ago(d.deployed_at)}<span className="muted small"> · {fmtTime(d.deployed_at)}</span></td>
+                          <td data-label="Status"><SmokeBadge status={d.smoke_status} /></td>
+                          <td data-label="Service">{detail?.name || "—"}</td>
+                          <td data-label="Version">{d.branch || "—"}</td>
+                          <td data-label="Commit"><code>{shortSha(d.commit_sha)}</code></td>
+                          <td data-label="Environment">{d.source || "—"}</td>
+                          <td data-label="Duration">{d.smoke_attempts ? `${d.smoke_attempts} smoke attempt${d.smoke_attempts === 1 ? "" : "s"}` : "—"}</td>
+                          <td data-label="Time">{ago(d.deployed_at)}<span className="muted small"> · {fmtTime(d.deployed_at)}</span></td>
                         </tr>
                       ))}
                     </tbody>
@@ -506,18 +523,18 @@ export default function App() {
                 </section>
 
                 <section className="card">
-                  <div className="card-head"><h3><span className="head-icon">✦</span> AI Investigation <span className="beta">Beta</span></h3>
-                    <button type="button" className="link-btn" onClick={() => setView("issues")}>View details →</button></div>
+                  <div className="card-head"><h3><span className="head-icon"><Icon name="spark" size={16} /></span> AI Investigation <span className="beta">Beta</span></h3>
+                    <button type="button" className="link-btn" onClick={() => setView("issues")}>View details</button></div>
                   {openIncidents.length === 0 ? (
                     <>
                       <div className="invest-ok">{notCheckedYet
                         ? "No open incidents — but no check has run yet, so nothing has been verified."
-                        : "✓ No open incidents. Monitoring is watching every five minutes."}</div>
+                        : "No open incidents. Monitoring is watching every five minutes."}</div>
                       <p className="muted small">When a check fails twice in a row, an incident opens here with the suspected deployment, changed files and cited evidence.</p>
                     </>
                   ) : (
                     <>
-                      <div className="invest-alert">⦸ Open incident since {ago(openIncidents[0].opened_at)}
+                      <div className="invest-alert">Open incident since {ago(openIncidents[0].opened_at)}
                         {openIncidents[0].suspected_deployment_id ? " — a recent deployment is suspected (not blamed)." : ""}</div>
                       <p className="muted small">Evidence first: changed files, affected modules and citations. AI hypotheses are labelled separately from facts.</p>
                       <button type="button" className="ghost" onClick={() => { setSelectedIncidentId(openIncidents[0].id); setView("issues"); }}>Investigate</button>
@@ -526,11 +543,17 @@ export default function App() {
                 </section>
 
                 <section className="card health-card">
-                  <div className="card-head"><h3><span className="head-icon">♡</span> Project Health</h3>
-                    <span className={`status-pill small-pill${health?.state === "down" ? " bad" : notCheckedYet ? "" : " ok"}`}>◆ {health?.state === "down" ? "Degraded" : notCheckedYet ? "Unknown — not checked yet" : "Healthy"}</span></div>
+                  <div className="card-head"><h3><span className="head-icon"><Icon name="heart" size={16} /></span> Project Health</h3>
+                    <span className={`status-pill small-pill${health?.state === "down" ? " bad" : notCheckedYet ? "" : " ok"}`}>{health?.state === "down" ? "Degraded" : notCheckedYet ? "Unknown — not checked yet" : "Healthy"}</span></div>
                   <div className="health-body">
-                    <div className="health-ring" style={{ "--pct": health?.uptime_24h ?? 0 }}>
-                      <strong>{fmtPct(health?.uptime_24h)}</strong><span>Overall Health</span>
+                    <div className="health-ring" role="img"
+                      aria-label={health?.uptime_24h == null ? "Overall health unknown" : `Overall health ${health.uptime_24h} percent`}>
+                      <svg viewBox="0 0 100 100" aria-hidden="true">
+                        <circle className="ring-track" cx="50" cy="50" r="42" />
+                        <circle className="ring-value" cx="50" cy="50" r="42"
+                          strokeDasharray={`${2.64 * Math.min(100, Math.max(0, health?.uptime_24h ?? 0))} 264`} />
+                      </svg>
+                      <div className="ring-label"><strong>{fmtPct(health?.uptime_24h)}</strong><span>Overall Health</span></div>
                     </div>
                     <ul className="health-stats">
                       <li><i className="dot dot-green" /> Uptime <strong>{fmtPct(health?.uptime_7d)}</strong></li>
@@ -544,7 +567,7 @@ export default function App() {
               {detail && (
                 <div className="project-switch card">
                   <div className="card-head"><h3>Projects</h3>
-                    <button type="button" className="ghost" onClick={refresh}>Refresh</button></div>
+                    <button type="button" className="ghost" onClick={() => refresh(true)}>Refresh</button></div>
                   <ul className="project-list">
                     {(projects || []).map((p) => (
                       <li key={p.id}><button type="button" className={p.id === selectedId ? "project active" : "project"}
@@ -564,9 +587,10 @@ export default function App() {
               <h1 className="page-title">Projects</h1>
               <section className="card">
                 <div className="card-head"><h3>All projects</h3>
-                  <button type="button" className="ghost" onClick={refresh}>Refresh</button></div>
+                  <button type="button" className="ghost" onClick={() => refresh(true)}>Refresh</button></div>
+                {loading && <SkeletonRows label="Loading projects" />}
                 {(projects || []).length === 0 && !loading && (
-                  <p className="muted">No projects are available yet.</p>
+                  <EmptyState title="No projects yet">Projects will appear here once they are available.</EmptyState>
                 )}
                 <ul className="project-list">
                   {(projects || []).map((p) => (
@@ -593,6 +617,12 @@ export default function App() {
             </>
           )}
 
+          {view === "deployments" && !detail && (
+            <><h1 className="page-title">Deployments</h1>
+              <section className="card">{loading || detailLoading
+                ? <SkeletonRows rows={4} label="Loading deployments" />
+                : <EmptyState title="No project selected">Select a project to view its deployments.</EmptyState>}</section></>
+          )}
           {view === "deployments" && detail && (
             <>
               <h1 className="page-title">Deployments</h1>
@@ -603,7 +633,7 @@ export default function App() {
               <section className="card">
                 <div className="card-head"><h3>Deployment history</h3><span className="muted small">{deployments.length} recorded</span></div>
                 <p className="muted small">Smoke checks wait for the deployment to go live, then retry a bounded number of times. A failed smoke check is definite; an incident after a deployment is only suspected.</p>
-                {deployments.length === 0 && <p className="muted">No deployments recorded yet. Deployment history will appear here once real deployment data is available.</p>}
+                {deployments.length === 0 && <EmptyState title="No deployments recorded yet">Deployment history will appear here once real deployment data is available.</EmptyState>}
                 {deploymentList}
               </section>
               {monitorSection}
@@ -614,7 +644,7 @@ export default function App() {
             <>
               <h1 className="page-title">Issues &amp; Investigation</h1>
               <p className="muted">Evidence is shown separately from AI hypotheses. A suspected deployment is a correlation, not blame.</p>
-              {detail ? incidentSection : <section className="card"><p className="muted">Select a project to view its issues.</p></section>}
+              {detail ? incidentSection : <section className="card">{loading || detailLoading ? <SkeletonRows label="Loading issues" /> : <EmptyState title="No project selected">Select a project to view its issues.</EmptyState>}</section>}
             </>
           )}
 
@@ -634,7 +664,7 @@ export default function App() {
                     ? <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
                     : <p className="muted small">This is a website monitor without a connected repository.</p>}
                 </section>
-              ) : <section className="card"><p className="muted">No project selected yet.</p></section>}
+              ) : <section className="card">{loading || detailLoading ? <SkeletonRows label="Loading repository" /> : <EmptyState title="No project selected yet" />}</section>}
             </>
           )}
 
@@ -645,6 +675,7 @@ export default function App() {
                 user={user}
                 onAuthChange={setUser}
                 onProjectsChanged={refresh}
+                onToast={pushToast}
                 onOpenProject={(id) => { setSelectedId(id); setView("overview"); refresh(); }}
               />
             </>
@@ -652,6 +683,7 @@ export default function App() {
 
         </main>
       </div>
+      <Toasts toasts={toasts} onDismiss={(id) => setToasts((cur) => cur.filter((t) => t.id !== id))} />
     </div>
   );
 }
