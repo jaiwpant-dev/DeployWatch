@@ -709,6 +709,6 @@ def internal_run_due_checks(db: DbSession) -> dict:
     result = run_due_checks(db)
     try:
         sweep_pending_smoke(db)
-    except Exception:  # sweep is rescue work; checks already committed
+    except Exception:  # noqa: BLE001 - sweep is rescue work; checks already committed
         db.rollback()
     return result
