@@ -179,3 +179,45 @@ def test_run_due_checks_early_trigger_still_checks(db_session) -> None:
     assert checker.run_due_checks(db_session, client=client, now=early)["checked"] == 1
     duplicate = early + timedelta(seconds=10)
     assert checker.run_due_checks(db_session, client=client, now=duplicate)["checked"] == 0
+
+
+def test_run_due_checks_never_checked_first_under_budget(db_session, monkeypatch) -> None:
+    """Budget deferral must not starve a new monitor behind older ones.
+
+    Regression: due monitors ran in unspecified DB order; with slow
+    targets exhausting RUN_BUDGET_SECONDS the same tail monitors were
+    deferred every run, so a new down website was never checked and
+    no incident opened. Never-checked monitors must go first.
+    """
+    now = datetime.now(UTC)
+    older = _project_monitor(db_session)
+    older.last_checked_at = now - timedelta(minutes=30)
+    db_session.commit()
+    project = Project(
+        name="New user", github_owner=None, github_repo=None,
+        production_url="https://new.example.com",
+    )
+    db_session.add(project)
+    db_session.commit()
+    fresh = Monitor(
+        project_id=project.id, name="health",
+        url="https://new.example.com/health", expected_status=200,
+    )
+    db_session.add(fresh)
+    db_session.commit()
+    assert fresh.last_checked_at is None
+
+    # Zero budget: only the first due monitor gets checked.
+    monkeypatch.setattr(checker, "RUN_BUDGET_SECONDS", 0.0)
+    failing = _client(lambda req: httpx.Response(404, text="nope"))
+    result = checker.run_due_checks(db_session, client=failing, now=now)
+    assert result["checked"] == 1
+    db_session.refresh(fresh)
+    db_session.refresh(older)
+    assert fresh.last_checked_at is not None
+    assert fresh.current_state == "down"
+    assert fresh.consecutive_failures == 1
+    older_last = older.last_checked_at
+    if older_last.tzinfo is None:
+        older_last = older_last.replace(tzinfo=UTC)
+    assert older_last == now - timedelta(minutes=30)
