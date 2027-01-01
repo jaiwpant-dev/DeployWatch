@@ -6,6 +6,7 @@ Revises: 0005_users_owner_url_projects
 from __future__ import annotations
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "0006_user_token_version"
