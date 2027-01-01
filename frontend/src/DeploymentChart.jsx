@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
 
 // Deployment chart (Phase 2 overlay): one timeline, three honest layers.
@@ -39,6 +39,12 @@ function shortSha(sha) {
   return sha ? sha.slice(0, 7) : "—";
 }
 
+// The checker records a fresh check about every five minutes. Poll
+// the timeline once a minute so the graph grows on its own — new
+// latency points, deployment nodes and smoke verdicts appear without
+// a page reload or pressing Refresh.
+const AUTO_REFRESH_MS = 60_000;
+
 const NODE_FILL = { passed: "#3FB970", failed: "#E5534B", pending: "#181B1F" };
 const NODE_STROKE = { passed: "#3FB970", failed: "#E5534B", pending: "#E0A030" };
 const firstLine = (v) => (v ? String(v).split(/\r?\n/)[0].trim() : "");
@@ -52,6 +58,8 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [changed, setChanged] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const requestRef = useRef(0);
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
   useEffect(() => {
     const onResize = () => setNarrow(window.innerWidth < 640);
@@ -59,27 +67,57 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+  const load = useCallback(async (silent = false) => {
+    const requestId = ++requestRef.current;
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const body = await api.getTimeline(projectId, range);
+      if (requestRef.current !== requestId) return;
       setTimeline(body);
+      setUpdatedAt(new Date());
+      setError("");
+      // Keep the deployment the user is inspecting; only fall back to
+      // the newest node when the selection left the window.
       setSelectedId((current) =>
         body.deployments.some((d) => d.id === current)
           ? current
           : body.deployments[body.deployments.length - 1]?.id || null,
       );
     } catch (err) {
-      setError(err.message);
-      setTimeline(null);
+      if (requestRef.current !== requestId) return;
+      // A failed background poll keeps the last good graph on screen;
+      // the next poll retries. Only a foreground load reports errors.
+      if (!silent) {
+        setError(err.message);
+        setTimeline(null);
+      }
     } finally {
-      setLoading(false);
+      if (requestRef.current === requestId) setLoading(false);
     }
   }, [projectId, range]);
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  // Live growth: silent poll while the tab is visible, plus an
+  // immediate catch-up when the user returns to the tab.
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) load(true);
+    };
+    const timer = setInterval(tick, AUTO_REFRESH_MS);
+    const onVisible = () => {
+      if (!document.hidden) load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   const selected = useMemo(
@@ -161,6 +199,12 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
             passed; red means it definitely failed. An incident after a
             deployment is labelled suspected, never blamed.
           </p>
+          <p className="muted small" aria-live="polite">
+            Live — new checks appear automatically
+            {updatedAt
+              ? ` · updated ${updatedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+              : ""}
+          </p>
         </div>
         <div className="chart-controls" role="group" aria-label="Timeline range">
           {[["24h","24H"],["7d","7D"],["30d","30D"]].map(([value,label]) => (
@@ -174,7 +218,7 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
               {label}
             </button>
           ))}
-          <button type="button" className="chart-refresh" onClick={load}>
+          <button type="button" className="chart-refresh" onClick={() => load()}>
             Refresh
           </button>
         </div>
@@ -240,6 +284,17 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
                 </g>
               );
             })}
+
+            {/* Latest latency point — the live edge of the graph */}
+            {geometry.segments.length > 0 && (() => {
+              const lastSegment = geometry.segments[geometry.segments.length - 1];
+              const point = lastSegment[lastSegment.length - 1];
+              return (
+                <circle cx={point.x} cy={geometry.y(point.median)} r={4} className="chart-median-dot">
+                  <title>Latest median latency {Math.round(point.median)} ms</title>
+                </circle>
+              );
+            })()}
 
             {/* Cold-start marks */}
             {timeline.latency_buckets.flatMap((bucket) =>
