@@ -32,11 +32,13 @@ function ConfidenceBadge({ confidence }) {
   return <span className={`badge badge-confidence-${level}`}>{level} confidence</span>;
 }
 
-export default function InvestigationPanel({ incident, deployments, onHighlightPaths, onClose }) {
+export default function InvestigationPanel({ incident, deployments, onHighlightPaths, onClose, canRun = false }) {
   // status: loading | unavailable | none | error | ready
   const [status, setStatus] = useState("loading");
   const [investigation, setInvestigation] = useState(null);
   const [error, setError] = useState("");
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState("");
 
   const applyResult = useCallback(
     (body) => {
@@ -63,6 +65,22 @@ export default function InvestigationPanel({ incident, deployments, onHighlightP
       }
     }
   }, [incident.id, applyResult]);
+
+  async function run() {
+    setRunning(true);
+    setRunError("");
+    try {
+      applyResult(await api.runInvestigation(incident.id));
+    } catch (err) {
+      setRunError(
+        err?.status === 429
+          ? "Too many investigation runs. Please wait a few minutes and try again."
+          : err?.message || "Investigation could not be run. Please retry.",
+      );
+    } finally {
+      setRunning(false);
+    }
+  }
 
   useEffect(() => {
     load();
@@ -118,9 +136,17 @@ export default function InvestigationPanel({ incident, deployments, onHighlightP
       {status === "none" && (
         <div className="investigation-empty">
           <p className="muted">
-            No investigation is available for this incident yet. Changed files,
-            affected modules and cited evidence will appear here once it is ready.
+            No investigation has run for this incident yet.
+            {canRun
+              ? " Run one to compare the suspected deployment with the previous one and see changed files, affected modules and cited evidence."
+              : " The website owner can run one after signing in; demo incidents are view-only."}
           </p>
+          {runError && <p className="banner banner-error" role="alert">{runError}</p>}
+          {canRun && (
+            <button type="button" className="primary" disabled={running} onClick={run}>
+              {running ? "Investigating…" : "Run investigation"}
+            </button>
+          )}
         </div>
       )}
 
@@ -243,11 +269,17 @@ export default function InvestigationPanel({ incident, deployments, onHighlightP
             </div>
           )}
 
+          {runError && <p className="banner banner-error" role="alert">{runError}</p>}
           <div className="investigation-foot">
             <p className="muted small">
               Investigated {fmtTime(investigation.created_at)} · confidence{" "}
               {investigation.confidence || "low"}
             </p>
+            {canRun && (
+              <button type="button" className="ghost" disabled={running} onClick={run}>
+                {running ? "Investigating…" : "Re-run investigation"}
+              </button>
+            )}
           </div>
         </div>
       )}

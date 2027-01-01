@@ -72,6 +72,8 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [siteFieldErrors, setSiteFieldErrors] = useState({});
   const [confirmRemoveId, setConfirmRemoveId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
+  const [deploySha, setDeploySha] = useState({});
+  const [recordingId, setRecordingId] = useState(null);
 
   const signOut = useCallback((message = "") => {
     clearToken();
@@ -212,6 +214,30 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
       setMineError(friendlyError(err, "Could not remove this website. Please retry."));
     } finally {
       setRemovingId(null);
+    }
+  }
+
+  async function recordDeployment(project) {
+    const sha = (deploySha[project.id] ?? project.imported_commit_sha ?? "").trim();
+    if (!/^[0-9a-fA-F]{7,64}$/.test(sha)) {
+      setMineError("Enter the deployed commit SHA (7-64 hex characters) before recording a deployment.");
+      return;
+    }
+    setRecordingId(project.id);
+    setMineError("");
+    try {
+      await api.recordMyDeployment(project.id, sha);
+      onProjectsChanged?.();
+      setNotice(`Deployment ${sha.slice(0, 7)} recorded for “${project.name}” — a smoke check runs against the live site, and a later incident can suspect this deployment.`);
+      onToast?.("Deployment recorded.");
+    } catch (err) {
+      if (err?.status === 401) {
+        signOut("Your session has expired. Please sign in again.");
+        return;
+      }
+      setMineError(friendlyError(err, "Could not record this deployment. Please retry."));
+    } finally {
+      setRecordingId(null);
     }
   }
 
@@ -392,6 +418,21 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
                     <button type="button" className="ghost" onClick={() => onOpenProject?.(project.id)}>
                       Open dashboard
                     </button>
+                    {project.github_owner && (
+                      <span className="record-deployment">
+                        <input
+                          aria-label={`Deployed commit SHA for ${project.name}`}
+                          placeholder="Deployed commit SHA"
+                          value={deploySha[project.id] ?? project.imported_commit_sha ?? ""}
+                          onChange={(e) => setDeploySha((cur) => ({ ...cur, [project.id]: e.target.value }))}
+                        />
+                        <button type="button" className="ghost"
+                          disabled={recordingId === project.id}
+                          onClick={() => recordDeployment(project)}>
+                          {recordingId === project.id ? "Recording…" : "Record deployment"}
+                        </button>
+                      </span>
+                    )}
                     {confirmRemoveId === project.id ? (
                       <>
                         <button type="button" className="ghost danger"
