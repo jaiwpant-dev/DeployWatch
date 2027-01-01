@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 const KIND_COLORS = {
-    frontend: '#7d9bbd',
-    backend: '#7fae8d',
-    service: '#c09a72',
-    schema: '#9d92c0',
-    external: '#c2b078',
-    test: '#74a8a2',
-    config: '#8b9096',
+    frontend: '#9AA3AD',
+    backend: '#7d858f',
+    service: '#a8a29e',
+    schema: '#8b9096',
+    external: '#6b7280',
+    test: '#94a3a0',
+    config: '#757b83',
     other: '#a3a7ab',
 };
 // Left-to-right columns: input/config/tests -> frontend -> backend ->
@@ -96,11 +96,14 @@ function layout(nodes, groups) {
 }
 export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] }) {
     const [mode, setMode] = useState('both');
+    const [viewMode, setViewMode] = useState('map');
     const [selectedId, setSelectedId] = useState('');
     const [query, setQuery] = useState('');
     const [view, setView] = useState({ x: 0, y: 0, k: 0.8 });
     const containerRef = useRef(null);
     const dragRef = useRef(null);
+    const pointersRef = useRef(new Map());
+    const pinchRef = useRef(null);
     const fittedRef = useRef(false);
     const { placedNodes, placedGroups, canvasW } = useMemo(() => layout(nodes, groups), [nodes, groups]);
     const nodeById = useMemo(() => new Map(placedNodes.map((node) => [node.id, node])), [placedNodes]);
@@ -110,7 +113,7 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
             return;
         fittedRef.current = true;
         const width = containerRef.current.clientWidth || 900;
-        const k = Math.min(1, Math.max(0.3, (width - 24) / canvasW));
+        const k = Math.min(1, Math.max(width < 640 ? 0.6 : 0.3, (width - 24) / canvasW));
         setView({ x: 8, y: 8, k });
     }, [canvasW]);
     // Wheel zoom (non-passive so the page does not scroll).
@@ -178,7 +181,7 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
     }));
     const resetView = () => {
         const width = containerRef.current?.clientWidth || 900;
-        const k = Math.min(1, Math.max(0.3, (width - 24) / canvasW));
+        const k = Math.min(1, Math.max(width < 640 ? 0.6 : 0.3, (width - 24) / canvasW));
         setView({ x: 8, y: 8, k });
     };
     return (<div className="flowmap">
@@ -192,6 +195,11 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
               {label}
             </button>))}
         </div>
+        <div className="flowmap-toggle" role="group" aria-label="Map or list view">
+          {[['map', 'Map'], ['list', 'List']].map(([value, label]) => (<button key={value} type="button" className={viewMode === value ? 'active' : ''} aria-pressed={viewMode === value} onClick={() => setViewMode(value)}>
+              {label}
+            </button>))}
+        </div>
         <input className="flowmap-search" type="search" placeholder="Search files…" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search files in flowchart"/>
         <div className="flowmap-zoom">
           <button type="button" onClick={() => zoomBy(0.85)} aria-label="Zoom out">−</button>
@@ -200,7 +208,23 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
         </div>
       </div>
 
-      <div className="flowmap-canvas" ref={containerRef} onPointerDown={(event) => {
+      {viewMode === 'list' && (<ul className="flowmap-list">
+          {placedNodes.filter((node) => !matches || matches.has(node.id)).map((node) => (<li key={node.id}>
+              <button type="button" className={node.id === selectedId ? 'active' : ''} onClick={() => setSelectedId(node.id === selectedId ? '' : node.id)}>
+                <span className="flowmap-list-main"><strong>{node.label}</strong><small>{node.path || node.description}</small></span>
+                <span className="muted small">{node.kind}</span>
+              </button>
+            </li>))}
+          {matches && matches.size === 0 && <li className="muted small">No files match your search.</li>}
+        </ul>)}
+      {viewMode === 'map' && (<div className="flowmap-canvas" ref={containerRef} onPointerDown={(event) => {
+            pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (pointersRef.current.size === 2) {
+                const [a, b] = [...pointersRef.current.values()];
+                pinchRef.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), view };
+                dragRef.current = null;
+                return;
+            }
             dragRef.current = {
                 startX: event.clientX,
                 startY: event.clientY,
@@ -209,6 +233,19 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
                 moved: false,
             };
         }} onPointerMove={(event) => {
+            if (pointersRef.current.has(event.pointerId))
+                pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (pinchRef.current && pointersRef.current.size === 2) {
+                const [a, b] = [...pointersRef.current.values()];
+                const dist = Math.hypot(a.x - b.x, a.y - b.y);
+                const rect = containerRef.current?.getBoundingClientRect();
+                const mx = (a.x + b.x) / 2 - (rect?.left || 0);
+                const my = (a.y + b.y) / 2 - (rect?.top || 0);
+                const base = pinchRef.current.view;
+                const k = Math.min(2.2, Math.max(0.2, base.k * (dist / Math.max(1, pinchRef.current.dist))));
+                setView({ k, x: mx - ((mx - base.x) / base.k) * k, y: my - ((my - base.y) / base.k) * k });
+                return;
+            }
             const drag = dragRef.current;
             if (!drag)
                 return;
@@ -219,28 +256,35 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
             if (drag.moved) {
                 setView((current) => ({ ...current, x: drag.viewX + dx, y: drag.viewY + dy }));
             }
-        }} onPointerUp={() => {
+        }} onPointerUp={(event) => {
+            pointersRef.current.delete(event.pointerId);
+            if (pointersRef.current.size < 2)
+                pinchRef.current = null;
             const wasDrag = dragRef.current?.moved;
             dragRef.current = null;
-            if (!wasDrag)
+            if (!wasDrag && pointersRef.current.size === 0)
                 setSelectedId('');
+        }} onPointerCancel={(event) => {
+            pointersRef.current.delete(event.pointerId);
+            pinchRef.current = null;
+            dragRef.current = null;
         }} onPointerLeave={() => {
             dragRef.current = null;
         }}>
         <svg width="100%" height="100%" role="img" aria-label="Codebase flowchart">
           <defs>
             <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#7c828a"/>
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#9AA3AD"/>
             </marker>
             <marker id="flow-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#a7c4ae"/>
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#E8EAED"/>
             </marker>
           </defs>
           <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
             {mode !== 'dependencies' &&
             placedGroups.map((group) => (<g key={group.id} className="flow-group">
                   <rect x={group.x} y={group.y} width={group.w} height={group.h} rx={14}/>
-                  <text x={group.x + GROUP_PAD} y={group.y + 19}>
+                  <text className="flow-group-label" x={group.x + GROUP_PAD} y={group.y + 19}>
                     {truncate(group.label, 34)}
                   </text>
                 </g>))}
@@ -266,7 +310,7 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
                     <path d={path} fill="none" strokeDasharray={edge.kind === 'tests' || edge.kind === 'deploy'
                         ? '6 5'
                         : undefined} markerEnd={`url(#${isActive ? 'flow-arrow-active' : 'flow-arrow'})`}/>
-                    {edge.label && (<text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 5} textAnchor="middle">
+                    {edge.label && (<text className="flow-edge-label" x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 5} textAnchor="middle">
                         {edge.label}
                       </text>)}
                   </g>);
@@ -293,8 +337,8 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
         })}
           </g>
         </svg>
-        <div className="flowmap-hint">Drag to pan · Scroll to zoom · Click a file</div>
-      </div>
+        <div className="flowmap-hint">Drag to pan · Pinch or scroll to zoom · Tap a file</div>
+      </div>)}
 
       <div className="flowmap-legend">
         {[

@@ -19,7 +19,7 @@ import { api } from "./api.js";
 
 const WIDTH = 960;
 const HEIGHT = 360;
-const PAD = { left: 56, right: 16, top: 18, bottom: 64 };
+const PAD = { left: 56, right: 34, top: 18, bottom: 64 };
 const PLOT_W = WIDTH - PAD.left - PAD.right;
 const PLOT_H = HEIGHT - PAD.top - PAD.bottom;
 const NODE_Y = PAD.top + PLOT_H + 26;
@@ -39,8 +39,9 @@ function shortSha(sha) {
   return sha ? sha.slice(0, 7) : "—";
 }
 
-const NODE_FILL = { passed: "#2dd4bf", failed: "#f87171", pending: "#0d1626" };
-const NODE_STROKE = { passed: "#0f766e", failed: "#f87171", pending: "#fbbf24" };
+const NODE_FILL = { passed: "#3FB970", failed: "#E5534B", pending: "#181B1F" };
+const NODE_STROKE = { passed: "#3FB970", failed: "#E5534B", pending: "#E0A030" };
+const firstLine = (v) => (v ? String(v).split(/\r?\n/)[0].trim() : "");
 
 export default function DeploymentChart({ projectId, onSelectDeployment, range: rangeProp, onRangeChange }) {
   const [rangeState, setRangeState] = useState("24h");
@@ -50,6 +51,12 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 640);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -113,9 +120,10 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
     }
     if (current.length) segments.push(current);
 
-    const ticks = Array.from({ length: 7 }, (_, i) => start + ((end - start) * i) / 6);
+    const tickCount = narrow ? 4 : 7;
+    const ticks = Array.from({ length: tickCount }, (_, i) => start + ((end - start) * i) / (tickCount - 1));
     return { start, end, x, y, yMax, segments, ticks };
-  }, [timeline]);
+  }, [timeline, narrow]);
 
   const hasData =
     timeline &&
@@ -140,13 +148,14 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
             <button
               key={value}
               type="button"
-              className={range === value ? "" : "ghost"}
+              className={range === value ? "active" : ""}
+              aria-pressed={range === value}
               onClick={() => setRange(value)}
             >
               {label}
             </button>
           ))}
-          <button type="button" className="ghost" onClick={load}>
+          <button type="button" className="chart-refresh" onClick={load}>
             Refresh
           </button>
         </div>
@@ -301,10 +310,11 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
                   {isSelected && (
                     <circle cx={cx} cy={NODE_Y} r={11} className="chart-selected-ring" />
                   )}
+                  <circle cx={cx} cy={NODE_Y} r={22} fill="transparent" />
                   <circle
                     cx={cx}
                     cy={NODE_Y}
-                    r={7}
+                    r={8}
                     fill={NODE_FILL[deployment.smoke_status] || NODE_FILL.pending}
                     stroke={NODE_STROKE[deployment.smoke_status] || NODE_STROKE.pending}
                     strokeWidth={2.5}
@@ -319,12 +329,12 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
             })}
 
             {/* Time axis */}
-            {geometry.ticks.map((tick) => (
+            {geometry.ticks.map((tick, i) => (
               <text
                 key={tick}
                 x={geometry.x(tick)}
                 y={HEIGHT - 8}
-                textAnchor="middle"
+                textAnchor={i === 0 ? "start" : i === geometry.ticks.length - 1 ? "end" : "middle"}
                 className="chart-label"
               >
                 {fmtTick(tick, range)}
@@ -358,8 +368,8 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
                     ? ` (checked ${fmtTime(selected.smoke_checked_at)})`
                     : ""}
                 </p>
-                {(selected.message || selected.note) && (
-                  <p className="muted">{selected.message || selected.note}</p>
+                {firstLine(selected.message || selected.note) && (
+                  <p className="muted">{firstLine(selected.message || selected.note)}</p>
                 )}
                 {selected.suspected && (
                   <p className="muted small">

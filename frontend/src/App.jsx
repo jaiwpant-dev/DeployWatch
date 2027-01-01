@@ -7,9 +7,8 @@ import DeploymentChart from "./DeploymentChart.jsx";
 import InvestigationPanel from "./InvestigationPanel.jsx";
 import { EmptyState, Icon, SkeletonRows, Toasts } from "./ui.jsx";
 
-// DeployWatch shell — dark navy/charcoal, flat, calm professional
-// developer-tool look, teal/cyan accent, semantic status colours.
-// No glow/gradient/glass.
+// DeployWatch shell — calm, precise engineering tool. Neutral grey
+// surfaces; green/amber/red are reserved for status only.
 // Real API data only; health is honest unknown until checks run.
 
 const NAV = [
@@ -38,6 +37,9 @@ function ago(v) {
 const shortSha = (s) => (s ? s.slice(0, 7) : "—");
 const fmtMs = (v) => (v == null ? "—" : `${v}ms`);
 const fmtPct = (v) => (v == null ? "no data" : `${v}%`);
+// Commit messages: first line only, so co-author trailers never render.
+const firstLine = (v) => (v ? String(v).split(/\r?\n/)[0].trim() : "");
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
 // URL-only projects (added by a signed-in user) have no repository;
 // never render "null/null" for them.
 const repoLabel = (p) => (p?.github_owner && p?.github_repo
@@ -260,7 +262,7 @@ export default function App() {
               <span className="muted">{d.branch || "—"} · {d.source} · {fmtTime(d.deployed_at)}</span>
               <SmokeBadge status={d.smoke_status} />
             </div>
-            {(d.message || d.note) && <p className="muted">{d.message || d.note}</p>}
+            {firstLine(d.message || d.note) && <p className="muted">{firstLine(d.message || d.note)}</p>}
             <p className="muted small">Previous {shortSha(d.previous_sha)}
               {d.smoke_attempts ? ` · smoke attempts ${d.smoke_attempts}, checked ${fmtTime(d.smoke_checked_at)}` : " · smoke check has not run yet"}</p>
             {d.smoke_checks?.length > 0 && (
@@ -314,7 +316,7 @@ export default function App() {
       <aside className={navOpen ? "sidebar open" : "sidebar"} aria-label="Sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">D</span>
-          <div className="brand-text"><strong className="truncate">DeployWatch</strong><span className="truncate">Powered by CodeSense engine</span></div>
+          <div className="brand-text"><strong className="truncate">DeployWatch</strong><span>Powered by CodeSense engine</span></div>
           <button type="button" className="drawer-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}><Icon name="close" /></button>
         </div>
         <label className="project-switcher">
@@ -328,8 +330,8 @@ export default function App() {
           <div className="search-wrap sidebar-search">
             <Icon name="search" size={16} />
             <input id="global-search" value={query} onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search projects, deployments, monitors…" aria-label="Global search" />
-            <kbd>⌘K</kbd>
+              placeholder="Search…" aria-label="Global search" />
+            <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
             {query.trim() && searchHits.length === 0 && (
               <ul className="search-hits"><li><span className="muted small">No results for “{query.trim()}”</span></li></ul>
             )}
@@ -348,6 +350,16 @@ export default function App() {
               onClick={() => { setView(id); setNavOpen(false); }}><Icon name={id} />{label}</button>
           ))}
         </nav>
+        <div className="drawer-actions">
+          <label className="drawer-range"><span className="muted small">Time range</span>
+            <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range">
+              <option value="24h">Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+              <option value="30d">Last 30 days</option>
+            </select></label>
+          <button type="button" className="ghost" onClick={() => { setView("issues"); setNavOpen(false); }}>View issues</button>
+          <button type="button" className="ghost" onClick={() => refresh(true)}><Icon name="refresh" size={15} /> Refresh</button>
+        </div>
         <div className="workspace">
           <span className="workspace-label">Workspace</span>
           {(projects || []).length === 0
@@ -361,11 +373,6 @@ export default function App() {
             ))}
         </div>
         <div className="sidebar-foot">
-          <div className="systems-card">
-            <span className={openIncidents.length > 0 ? "dot dot-red" : notCheckedYet ? "dot dot-grey" : "dot dot-green"} />
-            <div><strong>{statusLabel}</strong>
-              <span className="muted small">{loading || detailLoading ? "Loading real check data…" : notCheckedYet ? "Health unknown until a check runs" : `Uptime ${fmtPct(health?.uptime_24h)} · median ${fmtMs(health?.latency_median_ms)}`}</span></div>
-          </div>
           <div className="profile-row">
             {user ? (
               <>
@@ -392,7 +399,14 @@ export default function App() {
         <header className="topbar">
           <button type="button" className="icon-btn menu-btn" aria-label="Open navigation"
             aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" /></button>
-          <div className="topbar-title"><strong>{detail?.name || "DeployWatch"}</strong><span className="muted small"> {statusLabel}</span></div>
+          <label className="topbar-project">
+            <span className="sr-only">Switch project</span>
+            <select value={selectedId || ""} onChange={(e) => setSelectedId(e.target.value)} aria-label="Switch project">
+              {(projects || []).length === 0 && <option value="">No projects yet</option>}
+              {(projects || []).map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+            </select>
+          </label>
+          <div className="topbar-title"><strong>{detail?.name || "DeployWatch"}</strong><span className="topbar-status muted small"><i className={`dot ${openIncidents.length > 0 ? "dot-red" : notCheckedYet ? "dot-grey" : "dot-green"}`} />{statusLabel}</span></div>
           <div className="top-actions">
             <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range" className="range-select">
               <option value="24h">Last 24 hours</option>
@@ -429,7 +443,7 @@ export default function App() {
             <>
               <div className="overview-grid">
                 <div className="overview-left">
-                  <div className="welcome-row">
+                  <div className="welcome-row status-strip">
                     <div>
                       <h1>{openIncidents.length > 0 ? `${detail?.name || "DeployWatch"} has an open incident`
                         : notCheckedYet ? `${detail?.name || "DeployWatch"} — health unknown`
@@ -447,7 +461,7 @@ export default function App() {
                   <section className="kpi-row" aria-label="Key metrics">
                     <div className="card kpi"><span>Services monitored{detail ? ` · ${detail.name}` : ""}</span><strong>{loading || !detail ? "—" : monitors.length}</strong></div>
                     <div className="card kpi"><span>Latest deployment</span>
-                      <strong>{shortSha(detail?.latest_deployment?.commit_sha)} {detail?.latest_deployment && <small className={detail.latest_deployment.smoke_status === "failed" ? "dot dot-red" : "dot dot-green"} aria-hidden="true" />}</strong></div>
+                      <strong><code>{shortSha(detail?.latest_deployment?.commit_sha)}</code> {detail?.latest_deployment && <small className={`dot ${detail.latest_deployment.smoke_status === "failed" ? "dot-red" : detail.latest_deployment.smoke_status === "passed" ? "dot-green" : "dot-amber"}`} aria-hidden="true" />}</strong></div>
                     <div className="card kpi"><span>Uptime (24h)</span><strong>{fmtPct(health?.uptime_24h)}{notCheckedYet && <small className="muted"> not checked yet</small>}</strong></div>
                     <div className="card kpi"><span>Open incidents</span><strong>{loading || !detail ? "—" : (health?.open_incidents ?? openIncidents.length)} <small className="muted">{openIncidents.length > 0 ? "Investigate" : notCheckedYet ? "Unknown" : "All clear"}</small></strong></div>
                   </section>
@@ -455,8 +469,7 @@ export default function App() {
                     <div className="card-head"><h3>Performance</h3></div>
                     {health?.latency_median_ms == null
                       ? <p className="muted">No check data yet. Response-time and error-rate charts appear after the checker records real checks — no sample data is shown.</p>
-                      : <ul className="rows"><li><span>Median response (24h)</span><strong>{fmtMs(health.latency_median_ms)}</strong></li>
-                        <li><span>Uptime (24h)</span><strong>{fmtPct(health.uptime_24h)}</strong></li></ul>}
+                      : <ul className="rows"><li><span>Median response (24h)</span><strong className="mono">{fmtMs(health.latency_median_ms)}</strong></li></ul>}
                   </section>
                 </div>
                 <section className="card map-card">
@@ -502,7 +515,7 @@ export default function App() {
                   <div className="card-head"><h3><span className="head-icon"><Icon name="deployments" size={16} /></span> Recent deployments</h3>
                     <button type="button" className="link-btn" onClick={() => setView("deployments")}>View all</button></div>
                   <div className="table-wrap"><table className="deploy-table">
-                    <thead><tr><th>Status</th><th>Service</th><th>Version</th><th>Commit</th><th>Environment</th><th>Duration</th><th>Time</th></tr></thead>
+                    <thead><tr><th>Status</th><th>Service</th><th>Version</th><th>Commit</th><th>Source</th><th>Smoke attempts</th><th>Time</th></tr></thead>
                     <tbody>
                       {deployments.length === 0 && (
                         <tr><td colSpan="7" className="muted">No deployments recorded yet. Real deployment rows appear here once webhook data arrives — no sample rows are shown.</td></tr>
@@ -513,8 +526,8 @@ export default function App() {
                           <td data-label="Service">{detail?.name || "—"}</td>
                           <td data-label="Version">{d.branch || "—"}</td>
                           <td data-label="Commit"><code>{shortSha(d.commit_sha)}</code></td>
-                          <td data-label="Environment">{d.source || "—"}</td>
-                          <td data-label="Duration">{d.smoke_attempts ? `${d.smoke_attempts} smoke attempt${d.smoke_attempts === 1 ? "" : "s"}` : "—"}</td>
+                          <td data-label="Source">{d.source || "—"}</td>
+                          <td data-label="Smoke attempts">{d.smoke_attempts ?? "—"}</td>
                           <td data-label="Time">{ago(d.deployed_at)}<span className="muted small"> · {fmtTime(d.deployed_at)}</span></td>
                         </tr>
                       ))}
@@ -556,9 +569,8 @@ export default function App() {
                       <div className="ring-label"><strong>{fmtPct(health?.uptime_24h)}</strong><span>Overall Health</span></div>
                     </div>
                     <ul className="health-stats">
-                      <li><i className="dot dot-green" /> Uptime <strong>{fmtPct(health?.uptime_7d)}</strong></li>
-                      <li><i className="dot dot-blue" /> Avg Response <strong>{fmtMs(health?.latency_median_ms)}</strong></li>
-                      <li><i className="dot dot-amber" /> Error Rate <strong>{health?.uptime_24h == null ? "—" : `${(100 - health.uptime_24h).toFixed(2)}%`}</strong></li>
+                      <li><span><i className={`dot ${health?.uptime_7d == null ? "dot-grey" : health.uptime_7d >= 99 ? "dot-green" : health.uptime_7d >= 95 ? "dot-amber" : "dot-red"}`} /> Uptime (7d)</span><strong>{fmtPct(health?.uptime_7d)}</strong></li>
+                      <li><span><i className={`dot ${health?.uptime_24h == null ? "dot-grey" : health.uptime_24h >= 100 ? "dot-green" : health.uptime_24h >= 95 ? "dot-amber" : "dot-red"}`} /> Error rate (24h)</span><strong>{health?.uptime_24h == null ? "—" : `${(100 - health.uptime_24h).toFixed(2)}%`}</strong></li>
                     </ul>
                   </div>
                 </section>
