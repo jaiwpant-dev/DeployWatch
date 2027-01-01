@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, clearToken, getToken, setToken } from "./api.js";
+import { EmptyState, Icon, SkeletonRows } from "./ui.jsx";
 
 // Account panel: sign in / create account, add your own website, and
 // manage the websites you monitor. Contract:
@@ -49,12 +50,15 @@ function normalizeUrl(raw) {
   }
 }
 
-export default function AccountPanel({ user, onAuthChange, onOpenProject, onProjectsChanged }) {
+export default function AccountPanel({ user, onAuthChange, onOpenProject, onProjectsChanged, onToast }) {
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [showPassword, setShowPassword] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
   const [notice, setNotice] = useState("");
 
   const [mine, setMine] = useState(null);
@@ -64,6 +68,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [siteUrl, setSiteUrl] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState("");
+  const [siteFieldErrors, setSiteFieldErrors] = useState({});
   const [confirmRemoveId, setConfirmRemoveId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
 
@@ -116,16 +121,13 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
     setAuthError("");
     setNotice("");
     const cleanEmail = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setAuthError("Enter a valid email address.");
-      return;
-    }
-    if (mode === "register" && password.length < 10) {
-      setAuthError("Password must be at least 10 characters.");
-      return;
-    }
-    if (!password) {
-      setAuthError("Enter your password.");
+    const errors = {};
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) errors.email = "Enter a valid email address.";
+    if (!password) errors.password = "Enter your password.";
+    else if (mode === "register" && password.length < 10) errors.password = "Password must be at least 10 characters.";
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) {
+      document.getElementById(errors.email ? "auth-email" : "auth-password")?.focus();
       return;
     }
     setAuthBusy(true);
@@ -140,6 +142,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
       setPassword("");
       onAuthChange(body.user);
       setNotice(mode === "register" ? "Account created. Add your first website below." : "Signed in.");
+      onToast?.(mode === "register" ? "Account created. Welcome to DeployWatch." : "Signed in successfully.");
     } catch (err) {
       setAuthError(friendlyError(err, "Could not sign in. Please retry."));
     } finally {
@@ -153,12 +156,12 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
     setNotice("");
     const name = siteName.trim();
     const url = normalizeUrl(siteUrl);
-    if (!name) {
-      setAddError("Give the website a name.");
-      return;
-    }
-    if (!url) {
-      setAddError("Enter a valid public website URL, for example https://example.com.");
+    const errors = {};
+    if (!name) errors.name = "Give the website a name.";
+    if (!url) errors.url = "Enter a valid public website URL, for example https://example.com.";
+    setSiteFieldErrors(errors);
+    if (Object.keys(errors).length) {
+      document.getElementById(errors.name ? "site-name" : "site-url")?.focus();
       return;
     }
     setAdding(true);
@@ -168,6 +171,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
       setSiteUrl("");
       await loadMine();
       onProjectsChanged?.();
+      onToast?.(`“${created.name}” added for monitoring.`);
       setNotice(`“${created.name}” added. Its first check runs within about five minutes; health stays unknown until then.`);
     } catch (err) {
       if (err?.status === 401) {
@@ -189,6 +193,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
       await loadMine();
       onProjectsChanged?.();
       setNotice(`“${project.name}” removed from your websites.`);
+      onToast?.(`“${project.name}” removed.`);
     } catch (err) {
       if (err?.status === 401) {
         signOut("Your session has expired. Please sign in again.");
@@ -202,7 +207,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
 
   if (!user) {
     return (
-      <section className="card account-card">
+      <section className="card account-card auth-card">
         <div className="card-head">
           <div>
             <h3>Monitor your own website</h3>
@@ -216,28 +221,47 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
         <div className="auth-tabs" role="tablist" aria-label="Account">
           <button type="button" role="tab" aria-selected={mode === "login"}
             className={mode === "login" ? "auth-tab active" : "auth-tab"}
-            onClick={() => { setMode("login"); setAuthError(""); }}>Sign in</button>
+            onClick={() => { setMode("login"); setAuthError(""); setFieldErrors({}); }}>Sign in</button>
           <button type="button" role="tab" aria-selected={mode === "register"}
             className={mode === "register" ? "auth-tab active" : "auth-tab"}
-            onClick={() => { setMode("register"); setAuthError(""); }}>Create account</button>
+            onClick={() => { setMode("register"); setAuthError(""); setFieldErrors({}); }}>Create account</button>
         </div>
         <form className="form auth-form" onSubmit={submitAuth} noValidate>
-          <label>
-            Email
-            <input type="email" autoComplete="email" value={email} required
-              onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
-          </label>
-          <label>
-            Password
-            <input type="password" value={password} required
-              autoComplete={mode === "register" ? "new-password" : "current-password"}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === "register" ? "At least 10 characters" : "Your password"} />
-            {mode === "register" && <span className="muted small">At least 10 characters. No other composition rules.</span>}
-          </label>
+          <div className="field">
+            <label htmlFor="auth-email">Email</label>
+            <input id="auth-email" type="email" autoComplete="email" value={email} required
+              aria-invalid={fieldErrors.email ? "true" : undefined}
+              aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
+              onChange={(e) => { setEmail(e.target.value); setFieldErrors((c) => ({ ...c, email: "" })); }}
+              onBlur={() => { if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) setFieldErrors((c) => ({ ...c, email: "Enter a valid email address." })); }}
+              placeholder="you@example.com" />
+            {fieldErrors.email && <span id="auth-email-error" className="field-error" role="alert">{fieldErrors.email}</span>}
+          </div>
+          <div className="field">
+            <label htmlFor="auth-password">Password</label>
+            <div className="password-wrap">
+              <input id="auth-password" type={showPassword ? "text" : "password"} value={password} required
+                autoComplete={mode === "register" ? "new-password" : "current-password"}
+                aria-invalid={fieldErrors.password ? "true" : undefined}
+                aria-describedby={[fieldErrors.password && "auth-password-error", mode === "register" && "auth-password-hint", capsLock && "auth-caps"].filter(Boolean).join(" ") || undefined}
+                onChange={(e) => { setPassword(e.target.value); setFieldErrors((c) => ({ ...c, password: "" })); }}
+                onKeyUp={(e) => setCapsLock(Boolean(e.getModifierState?.("CapsLock")))}
+                onBlur={() => setCapsLock(false)}
+                placeholder={mode === "register" ? "At least 10 characters" : "Your password"} />
+              <button type="button" className="password-toggle"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>
+                <Icon name={showPassword ? "eye-off" : "eye"} size={17} />
+              </button>
+            </div>
+            {mode === "register" && <span id="auth-password-hint" className="muted small">At least 10 characters. No other composition rules.</span>}
+            {capsLock && <span id="auth-caps" className="field-warn">Caps Lock is on.</span>}
+            {fieldErrors.password && <span id="auth-password-error" className="field-error" role="alert">{fieldErrors.password}</span>}
+          </div>
           {authError && <div className="banner banner-error" role="alert">{authError}</div>}
-          <button type="submit" className="primary" disabled={authBusy}>
-            {authBusy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}
+          <button type="submit" className="primary btn-loading" disabled={authBusy} aria-busy={authBusy}>
+            {authBusy && <span className="spinner" aria-hidden="true" />}
+            {authBusy ? (mode === "register" ? "Creating account…" : "Signing in…") : mode === "register" ? "Create account" : "Sign in"}
           </button>
           <p className="muted small">
             Your session token is stored in this browser so you stay signed in.
@@ -276,25 +300,34 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
           </div>
         </div>
         <form className="form add-site-form" onSubmit={submitSite} noValidate>
-          <label>
-            Website name
-            <input value={siteName} onChange={(e) => setSiteName(e.target.value)}
+          <div className="field">
+            <label htmlFor="site-name">Website name</label>
+            <input id="site-name" value={siteName}
+              aria-invalid={siteFieldErrors.name ? "true" : undefined}
+              aria-describedby={siteFieldErrors.name ? "site-name-error" : undefined}
+              onChange={(e) => { setSiteName(e.target.value); setSiteFieldErrors((c) => ({ ...c, name: "" })); }}
               placeholder="My portfolio" maxLength={200} disabled={atLimit} />
-          </label>
-          <label>
-            Website URL
-            <input value={siteUrl} onChange={(e) => setSiteUrl(e.target.value)}
+            {siteFieldErrors.name && <span id="site-name-error" className="field-error" role="alert">{siteFieldErrors.name}</span>}
+          </div>
+          <div className="field">
+            <label htmlFor="site-url">Website URL</label>
+            <input id="site-url" value={siteUrl}
+              aria-invalid={siteFieldErrors.url ? "true" : undefined}
+              aria-describedby={siteFieldErrors.url ? "site-url-error site-url-hint" : "site-url-hint"}
+              onChange={(e) => { setSiteUrl(e.target.value); setSiteFieldErrors((c) => ({ ...c, url: "" })); }}
               placeholder="https://example.com" inputMode="url" disabled={atLimit} />
-            <span className="muted small">Public http(s) URLs only. If you omit the scheme, https:// is assumed.</span>
-          </label>
+            <span id="site-url-hint" className="muted small">Public http(s) URLs only. If you omit the scheme, https:// is assumed.</span>
+            {siteFieldErrors.url && <span id="site-url-error" className="field-error" role="alert">{siteFieldErrors.url}</span>}
+          </div>
           {addError && <div className="banner banner-error" role="alert">{addError}</div>}
           {atLimit && (
             <p className="muted small">
               You have reached the limit of {limit} websites. Remove one below before adding another.
             </p>
           )}
-          <button type="submit" className="primary" disabled={adding || atLimit}>
-            {adding ? "Adding…" : "Add website"}
+          <button type="submit" className="primary btn-loading" disabled={adding || atLimit} aria-busy={adding}>
+            {adding && <span className="spinner" aria-hidden="true" />}
+            {adding ? "Adding website…" : "Add website"}
           </button>
         </form>
       </section>
@@ -305,9 +338,9 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
           <button type="button" className="ghost" onClick={loadMine}>Refresh</button>
         </div>
         {mineError && <div className="banner banner-error" role="alert">{mineError}</div>}
-        {mine === null && !mineError && <p className="muted">Loading your websites…</p>}
+        {mine === null && !mineError && <SkeletonRows label="Loading your websites" />}
         {mine !== null && mine.length === 0 && !mineError && (
-          <p className="muted">No websites yet. Add your first website above — its health stays unknown until the first real check runs.</p>
+          <EmptyState title="No websites yet">Add your first website above — its health stays unknown until the first real check runs.</EmptyState>
         )}
         {mine !== null && mine.length > 0 && (
           <ul className="rows my-sites">
