@@ -51,6 +51,7 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [changed, setChanged] = useState(null);
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
   useEffect(() => {
     const onResize = () => setNarrow(window.innerWidth < 640);
@@ -89,6 +90,15 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
   useEffect(() => {
     if (onSelectDeployment) onSelectDeployment(selected);
   }, [selected, onSelectDeployment]);
+  useEffect(() => {
+    setChanged(null);
+    if (!selected?.id || !projectId) return;
+    let cancelled = false;
+    api.getChangedFiles(projectId, selected.id)
+      .then((body) => { if (!cancelled) setChanged(body); })
+      .catch((err) => { if (!cancelled) setChanged({ changed_files: [], reason: err.message }); });
+    return () => { cancelled = true; };
+  }, [projectId, selected?.id]);
 
   const geometry = useMemo(() => {
     if (!timeline) return null;
@@ -120,9 +130,18 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
     }
     if (current.length) segments.push(current);
 
+    // Spread clustered deployment nodes (e.g. all in one day at 30D)
+    // so every node stays clickable; true time is in the tooltip/detail.
+    const nodeX = new Map();
+    let lastX = -Infinity;
+    [...timeline.deployments].sort((a,b)=>new Date(a.deployed_at)-new Date(b.deployed_at)).forEach((d)=>{
+      let cx = Math.max(PAD.left+10, Math.min(WIDTH-PAD.right-10, x(d.deployed_at)));
+      if (cx - lastX < 30) cx = Math.min(WIDTH-PAD.right-10, lastX + 30);
+      nodeX.set(d.id, cx); lastX = cx;
+    });
     const tickCount = narrow ? 4 : 7;
     const ticks = Array.from({ length: tickCount }, (_, i) => start + ((end - start) * i) / (tickCount - 1));
-    return { start, end, x, y, yMax, segments, ticks };
+    return { start, end, x, y, yMax, segments, ticks, nodeX };
   }, [timeline, narrow]);
 
   const hasData =
@@ -282,7 +301,7 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
               className="chart-rail"
             />
             {timeline.deployments.map((deployment) => {
-              const cx = geometry.x(deployment.deployed_at);
+              const cx = geometry.nodeX.get(deployment.id) ?? geometry.x(deployment.deployed_at);
               const isSelected = deployment.id === selectedId;
               return (
                 <g
@@ -382,13 +401,19 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
               <div className="chart-changed">
                 <h4>Changed files</h4>
                 <p className="muted small">
-                  Compare {shortSha(selected.compare_range?.base_sha)} →{" "}
-                  {shortSha(selected.compare_range?.head_sha)}
+                  Compared <code>{shortSha(selected.compare_range?.base_sha)}</code>
+                  {" → "}
+                  <code>{shortSha(selected.compare_range?.head_sha)}</code>
                 </p>
-                {Array.isArray(selected.changed_files) &&
-                selected.changed_files.length > 0 ? (
+                <div className="chart-nav">
+                  <button type="button" className="ghost" disabled={timeline.deployments.findIndex(d=>d.id===selected.id)<=0} onClick={()=>{const i=timeline.deployments.findIndex(d=>d.id===selected.id); setSelectedId(timeline.deployments[i-1].id);}}>← Previous deployment</button>
+                  <button type="button" className="ghost" disabled={timeline.deployments.findIndex(d=>d.id===selected.id)>=timeline.deployments.length-1} onClick={()=>{const i=timeline.deployments.findIndex(d=>d.id===selected.id); setSelectedId(timeline.deployments[i+1].id);}}>Next deployment →</button>
+                </div>
+                {!changed ? <p className="muted small">Loading changed files…</p> :
+                Array.isArray(changed.changed_files) &&
+                changed.changed_files.length > 0 ? (
                   <ul className="smoke-list">
-                    {selected.changed_files.map((path) => (
+                    {changed.changed_files.map((path) => (
                       <li key={path}>
                         <code>{path}</code>
                       </li>
@@ -396,9 +421,7 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
                   </ul>
                 ) : (
                   <p className="muted small">
-                    Changed files are not recorded for this deployment yet.
-                    Highlighting them on the code flowchart map arrives with
-                    the engine wiring.
+                    {changed?.reason || "No changed files in this comparison."}
                   </p>
                 )}
               </div>

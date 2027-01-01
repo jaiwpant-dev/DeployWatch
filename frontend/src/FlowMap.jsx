@@ -201,6 +201,7 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
             </button>))}
         </div>
         <input className="flowmap-search" type="search" placeholder="Search files…" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search files in flowchart"/>
+        {matches && <span className="muted small" role="status">{matches.size} match{matches.size === 1 ? '' : 'es'}{matches.size > 0 ? ' — outlined in the map' : ''}</span>}
         <div className="flowmap-zoom">
           <button type="button" onClick={() => zoomBy(0.85)} aria-label="Zoom out">−</button>
           <button type="button" onClick={() => zoomBy(1.18)} aria-label="Zoom in">+</button>
@@ -320,7 +321,7 @@ export default function FlowMap({ nodes, edges, groups, highlightedPaths = [] })
             const color = KIND_COLORS[node.kind];
             const isSelected = node.id === selectedId;
             const isHighlighted = highlightedPaths.includes(node.path);
-            return (<g key={node.id} className={`flow-node${isSelected ? ' selected' : ''}${isHighlighted ? ' highlighted' : ''}`} opacity={nodeOpacity(node)} transform={`translate(${node.x},${node.y})`} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => {
+            return (<g key={node.id} className={`flow-node${isSelected ? ' selected' : ''}${isHighlighted ? ' highlighted' : ''}${matches?.has(node.id) ? ' match' : ''}`} opacity={nodeOpacity(node)} transform={`translate(${node.x},${node.y})`} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => {
                     event.stopPropagation();
                     setSelectedId(isSelected ? '' : node.id);
                 }}>

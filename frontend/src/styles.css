@@ -444,3 +444,12 @@ input[aria-invalid="true"]{border-color:var(--red)}
   .spinner{animation:spin .7s linear infinite!important}
   .skeleton{animation:none}
 }
+
+.flow-node.match rect{stroke:var(--text)!important;stroke-width:3}
+.map-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.chart-nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.commits-title{margin-top:18px}
+.commit-rows li{align-items:flex-start}
+.topbar-title{min-width:0}
+.topbar-status{display:block;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:640px){.topbar-status{max-width:38vw}}
