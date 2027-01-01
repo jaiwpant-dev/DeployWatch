@@ -167,6 +167,79 @@ class EngineFixTests(unittest.TestCase):
             engine_routes._backfill_project_sha = orig_backfill
             engine_routes._heal_attempted.pop(result.repository_id, None)
 
+    def _patch_demo_refresh(self, result, demo_source):
+        orig_importer = engine_routes.GitHubEngineImporter
+        orig_backfill = engine_routes._backfill_project_sha
+        orig_demo_source = engine_routes._demo_project_source
+        backfilled = []
+        engine_routes.GitHubEngineImporter = lambda settings=None: self.imp
+        engine_routes._backfill_project_sha = (
+            lambda repo_id, sha: backfilled.append((repo_id, sha))
+        )
+        engine_routes._demo_project_source = lambda repo_id: demo_source
+        engine_routes._freshness_checked.pop(result.repository_id, None)
+        engine_routes._backfilled.discard(result.repository_id)
+
+        def restore():
+            engine_routes.GitHubEngineImporter = orig_importer
+            engine_routes._backfill_project_sha = orig_backfill
+            engine_routes._demo_project_source = orig_demo_source
+            engine_routes._freshness_checked.pop(result.repository_id, None)
+
+        return backfilled, restore
+
+    def test_demo_map_auto_refreshes_stale_snapshot(self):
+        # Demo snapshot imported at SHA1; default branch moved to
+        # SHA2. A plain map GET must re-import the latest commit
+        # instead of describing import-time code forever, then the
+        # cooldown must stop repeat checks/downloads.
+        result = self.imp.import_repository("o", "repo")
+        self.sha = SHA2
+        self.zip = ZIP2
+        backfilled, restore = self._patch_demo_refresh(result, ("o", "repo"))
+        try:
+            response = get_repository_map(result.repository_id)
+            downloads = self.downloads
+            self.sha = "c" * 40
+            again = get_repository_map(result.repository_id)
+        finally:
+            restore()
+        self.assertEqual(response.imported_commit_sha, SHA2)
+        self.assertEqual(again.imported_commit_sha, SHA2)
+        self.assertEqual(self.downloads, downloads)
+        self.assertIn((result.repository_id, SHA2), backfilled)
+        metadata = read_metadata(Path(self.tmp.name), result.repository_id)
+        self.assertEqual(metadata["imported_commit_sha"], SHA2)
+
+    def test_non_demo_map_does_not_auto_refresh(self):
+        # User-connected repositories (demo source None) must never
+        # download on a public GET; owners reconnect explicitly.
+        result = self.imp.import_repository("o", "repo")
+        downloads = self.downloads
+        self.sha = SHA2
+        self.zip = ZIP2
+        _backfilled, restore = self._patch_demo_refresh(result, None)
+        try:
+            response = get_repository_map(result.repository_id)
+        finally:
+            restore()
+        self.assertEqual(response.imported_commit_sha, SHA1)
+        self.assertEqual(self.downloads, downloads)
+
+    def test_demo_refresh_failure_serves_stale_snapshot(self):
+        # Latest SHA unresolvable (rate limit): serve the held
+        # snapshot honestly with its real stale SHA, never 500.
+        result = self.imp.import_repository("o", "repo")
+        downloads = self.downloads
+        self.sha = None
+        _backfilled, restore = self._patch_demo_refresh(result, ("o", "repo"))
+        try:
+            response = get_repository_map(result.repository_id)
+        finally:
+            restore()
+        self.assertEqual(response.imported_commit_sha, SHA1)
+        self.assertEqual(self.downloads, downloads)
+
     def test_refresh_replaces_stale_and_noops_when_current(self):
         result = self.imp.import_repository("o", "repo")
         self.sha = SHA2

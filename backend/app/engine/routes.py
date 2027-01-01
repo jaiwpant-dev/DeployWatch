@@ -98,6 +98,41 @@ def _project_snapshot_source(repository_id: str):
         db.close()
 
 
+def _demo_project_source(repository_id: str):
+    """(owner, repo) when this snapshot belongs to a demo project.
+
+    Demo projects (``owner_id IS NULL``) are the public showcase, so
+    their snapshot is kept fresh automatically (see
+    ``_maybe_refresh_stale_demo``). User-connected repositories return
+    None here: their owners reconnect explicitly, and a public GET
+    must never trigger downloads for someone else's repository.
+    """
+    try:
+        from sqlalchemy import select
+
+        from app.core.db import SessionLocal
+        from app.deploywatch.models import Project
+    except Exception:  # noqa: BLE001 - best-effort, like the heal path
+        return None
+    db = SessionLocal()
+    try:
+        project = db.scalar(
+            select(Project).where(Project.repository_id == repository_id)
+        )
+        if (
+            project is None
+            or project.owner_id is not None
+            or not project.github_owner
+            or not project.github_repo
+        ):
+            return None
+        return (project.github_owner, project.github_repo)
+    except Exception:  # noqa: BLE001 - best-effort, like the heal path
+        return None
+    finally:
+        db.close()
+
+
 def _require_repository_visible(repository_id: str, user, db=None) -> None:
     """Owner-only guard for user-connected repositories.
 
@@ -141,6 +176,13 @@ def _require_repository_visible(repository_id: str, user, db=None) -> None:
 HEAL_RETRY_COOLDOWN_SECONDS = 900.0
 _heal_attempted: dict[str, float] = {}
 _backfilled: set[str] = set()
+
+# Demo snapshots are freshness-checked at most once per cooldown per
+# repository, so public map/search traffic can never turn into
+# repeated GitHub downloads. The check itself is one SHA resolution;
+# a download happens only when the default branch actually moved.
+FRESHNESS_CHECK_COOLDOWN_SECONDS = 300.0
+_freshness_checked: dict[str, float] = {}
 
 
 def _heal_null_sha(repository_id: str, settings) -> None:
@@ -187,6 +229,44 @@ def _heal_null_sha(repository_id: str, settings) -> None:
         _backfilled.add(repository_id)
 
 
+def _maybe_refresh_stale_demo(repository_id: str, settings, held_sha: str) -> None:
+    """Keep a demo project's snapshot on the latest default-branch commit.
+
+    The demo code map used to freeze at import time: new deployments
+    merged for days while the map/search kept describing the old
+    commit, and only an access-key refresh could fix it. Now the
+    first map/search after the cooldown resolves the latest SHA and
+    re-imports only when it moved. Any failure serves the held
+    snapshot honestly with its real (stale) SHA; the next check
+    retries after the cooldown.
+    """
+    last_check = _freshness_checked.get(repository_id)
+    if (
+        last_check is not None
+        and time.monotonic() - last_check < FRESHNESS_CHECK_COOLDOWN_SECONDS
+    ):
+        return
+    _freshness_checked[repository_id] = time.monotonic()
+    source = _demo_project_source(repository_id)
+    if source is None:
+        return
+    owner, repo = source
+    try:
+        result = GitHubEngineImporter(settings).refresh_snapshot(
+            owner, repo, repository_id
+        )
+    except Exception:  # serve held snapshot on failure
+        logger.warning(
+            "Demo snapshot freshness refresh failed for repository %s",
+            repository_id,
+            exc_info=True,
+        )
+        return
+    if result.imported_commit_sha and result.imported_commit_sha != held_sha:
+        _backfill_project_sha(repository_id, result.imported_commit_sha)
+        _backfilled.add(repository_id)
+
+
 def _ensure_snapshot(repository_id: str):
     """Snapshot root, re-importing on demand if storage was wiped."""
     settings = get_engine_settings()
@@ -195,10 +275,12 @@ def _ensure_snapshot(repository_id: str):
         sha = metadata.get("imported_commit_sha")
         if sha:
             # Snapshot knows its commit; make sure the durable Project
-            # row does too (it may predate SHA backfill).
+            # row does too (it may predate SHA backfill), and keep demo
+            # snapshots on the latest commit instead of import-time code.
             if repository_id not in _backfilled:
                 _backfill_project_sha(repository_id, str(sha))
                 _backfilled.add(repository_id)
+            _maybe_refresh_stale_demo(repository_id, settings, str(sha))
         else:
             _heal_null_sha(repository_id, settings)
         return repository_path(settings.storage_dir, repository_id)
