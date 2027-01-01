@@ -107,6 +107,8 @@ export default function App() {
   const [highlightedPaths, setHighlightedPaths] = useState([]);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
   const [query, setQuery] = useState("");
+  const [fileHits, setFileHits] = useState([]);
+  const [commits, setCommits] = useState(null);
   const [navOpen, setNavOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
   const toastId = useRef(0);
@@ -223,15 +225,39 @@ export default function App() {
     }
     setView("issues");
   };
+  // File search: lazily read the selected project's code map once a
+  // query is typed, then match real file paths from it.
+  useEffect(() => {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2 || !detail?.repository_id) { setFileHits([]); return; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api.getCodeMap(detail.repository_id).then((body) => {
+        if (cancelled) return;
+        setFileHits((body.nodes || []).filter((n) => n.path && n.path.toLowerCase().includes(q)).slice(0, 4).map((n) => n.path));
+      }).catch(() => { if (!cancelled) setFileHits([]); });
+    }, 350);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [query, detail?.repository_id]);
+  useEffect(() => {
+    setCommits(null);
+    if (view !== "repository" || !detail?.id) return;
+    let cancelled = false;
+    api.getCommits(detail.id).then((b) => { if (!cancelled) setCommits(b); })
+      .catch((err) => { if (!cancelled) setCommits({ commits: [], reason: err.message }); });
+    return () => { cancelled = true; };
+  }, [view, detail?.id]);
   const searchHits = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const hits = [];
+    NAV.forEach(([id, label]) => { if (label.toLowerCase().includes(q)) hits.push(["Page", label, id, selectedId]); });
     (projects || []).forEach((p) => { if (p.name.toLowerCase().includes(q)) hits.push(["Project", p.name, "overview", p.id]); });
-    deployments.forEach((d) => { if (d.commit_sha?.toLowerCase().includes(q)) hits.push(["Deployment", shortSha(d.commit_sha), "deployments", selectedId]); });
+    deployments.forEach((d) => { if ((d.commit_sha || "").toLowerCase().includes(q) || firstLine(d.message || d.note).toLowerCase().includes(q) || (d.branch || "").toLowerCase().includes(q)) hits.push(["Deployment", `${shortSha(d.commit_sha)} ${firstLine(d.message || d.note)}`.trim(), "deployments", selectedId]); });
     monitors.forEach((m) => { if (m.name.toLowerCase().includes(q)) hits.push(["Monitor", m.name, "projects", selectedId]); });
-    return hits.slice(0, 6);
-  }, [query, projects, deployments, monitors, selectedId]);
+    fileHits.forEach((path) => hits.push(["File", path, "code-maps", selectedId, path]));
+    return hits.slice(0, 8);
+  }, [query, projects, deployments, monitors, selectedId, fileHits]);
 
 
   const monitorSection = detail && (
@@ -337,8 +363,8 @@ export default function App() {
             )}
             {searchHits.length > 0 && (
               <ul className="search-hits">
-                {searchHits.map(([kind, label, target, projectId], i) => (
-                  <li key={i}><button type="button" onClick={() => { if (projectId) setSelectedId(projectId); setView(target); setQuery(""); window.scrollTo({ top: 0 }); }}>
+                {searchHits.map(([kind, label, target, projectId, filePath], i) => (
+                  <li key={i}><button type="button" onClick={() => { if (projectId) setSelectedId(projectId); if (filePath) setHighlightedPaths([filePath]); setView(target); setQuery(""); setNavOpen(false); window.scrollTo({ top: 0 }); }}>
                     <span className="search-kind">{kind}</span><span className="truncate">{label}</span></button></li>
                 ))}
               </ul>
@@ -624,7 +650,7 @@ export default function App() {
               <section className="card">
                 <div className="card-head"><h3>Repository dependency map</h3>
                   <span className="muted small">Real import via the CodeSense engine</span></div>
-                <EngineMapPage project={detail} />
+                <EngineMapPage project={detail} highlightedPaths={highlightedPaths} />
               </section>
             </>
           )}
@@ -675,6 +701,14 @@ export default function App() {
                   {detail.github_owner && detail.github_repo
                     ? <button type="button" className="ghost" onClick={() => setView("code-maps")}>Open code map</button>
                     : <p className="muted small">This is a website monitor without a connected repository.</p>}
+                  <h3 className="commits-title">Recent commits</h3>
+                  {!commits ? <p className="muted small">Loading recent commits…</p>
+                    : commits.commits?.length ? (
+                      <ul className="rows commit-rows">{commits.commits.map((c) => (
+                        <li key={c.sha}><span><code>{shortSha(c.sha)}</code> {firstLine(c.message)}<span className="muted small"> · {c.author || "unknown"} · {fmtTime(c.date)}</span></span>
+                        {c.url && <a href={c.url} target="_blank" rel="noreferrer">View</a>}</li>))}
+                      </ul>)
+                    : <p className="muted small">{commits.reason || "No recent commits available."}</p>}
                 </section>
               ) : <section className="card">{loading || detailLoading ? <SkeletonRows label="Loading repository" /> : <EmptyState title="No project selected yet" />}</section>}
             </>

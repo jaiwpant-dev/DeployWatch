@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -59,6 +60,19 @@ from app.deploywatch.schemas import (
 from app.deploywatch.services import deployment_dict, project_health
 from app.deploywatch.timeline import project_timeline
 from app.deploywatch.webhooks import process_webhook, verify_signature
+from app.investigation.compare import CompareError, fetch_commits, fetch_compare
+
+_GITHUB_CACHE: dict[str, tuple[float, object]] = {}
+
+def _cached(key: str, loader):
+    now = time.monotonic()
+    hit = _GITHUB_CACHE.get(key)
+    if hit and now - hit[0] < 600:
+        return hit[1]
+    value = loader()
+    _GITHUB_CACHE[key] = (now, value)
+    return value
+
 
 router = APIRouter()
 
@@ -572,6 +586,38 @@ def get_timeline(
     """
     project = _get_visible_project(db, project_id, user)
     return project_timeline(db, project, range_)
+
+
+@router.get("/projects/{project_id}/deployments/{deployment_id}/changed-files")
+def get_deployment_changed_files(project_id: str, deployment_id: str, db: DbSession, user: OptionalUser) -> dict:
+    project = _get_visible_project(db, project_id, user)
+    deployment = db.get(Deployment, deployment_id)
+    if deployment is None or deployment.project_id != project.id:
+        raise ApiError(404, "not_found", "Deployment not found.")
+    base = {"compare_range": {"base_sha": deployment.previous_sha, "head_sha": deployment.commit_sha}, "changed_files": [], "truncated": False}
+    if not project.github_owner or not project.github_repo:
+        return {**base, "reason": "No repository is connected to this project."}
+    if not deployment.previous_sha or not deployment.commit_sha:
+        return {**base, "reason": "Previous deployment commit is unknown, so changed files cannot be compared."}
+    if deployment.previous_sha == deployment.commit_sha:
+        return base
+    try:
+        result = _cached(f"compare:{project.github_owner}/{project.github_repo}:{deployment.previous_sha}...{deployment.commit_sha}", lambda: fetch_compare(project.github_owner, project.github_repo, deployment.previous_sha, deployment.commit_sha))
+    except CompareError as exc:
+        raise ApiError(exc.status_code, exc.code, exc.message) from None
+    return {**base, "changed_files": result.changed_paths, "truncated": result.truncated, "status": result.status}
+
+
+@router.get("/projects/{project_id}/commits")
+def get_project_commits(project_id: str, db: DbSession, user: OptionalUser, limit: int = Query(default=10, ge=1, le=30)) -> dict:
+    project = _get_visible_project(db, project_id, user)
+    if not project.github_owner or not project.github_repo:
+        return {"commits": [], "reason": "No repository is connected to this project."}
+    try:
+        commits = _cached(f"commits:{project.github_owner}/{project.github_repo}:{limit}", lambda: fetch_commits(project.github_owner, project.github_repo, limit=limit))
+    except CompareError as exc:
+        raise ApiError(exc.status_code, exc.code, exc.message) from None
+    return {"commits": commits}
 
 
 @router.post("/webhooks/github", status_code=202)

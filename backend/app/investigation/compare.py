@@ -222,3 +222,42 @@ def fetch_compare(
     except ValueError:
         raise CompareError("GitHub returned an unreadable compare response.") from None
     return parse_compare_payload(payload, base_sha=base, head_sha=head)
+
+
+def parse_commits_payload(payload: object) -> list[dict]:
+    if not isinstance(payload, list):
+        raise CompareError("GitHub returned an unexpected commits response.")
+    commits = []
+    for entry in payload:
+        if not isinstance(entry, dict):
+            continue
+        sha = entry.get("sha")
+        commit = entry.get("commit") if isinstance(entry.get("commit"), dict) else {}
+        author = commit.get("author") if isinstance(commit.get("author"), dict) else {}
+        if not isinstance(sha, str) or not sha:
+            continue
+        commits.append({
+            "sha": sha,
+            "message": str(commit.get("message") or "").splitlines()[0] if commit.get("message") else "",
+            "author": author.get("name") or (entry.get("author") or {}).get("login") if isinstance(entry.get("author"), dict) else author.get("name"),
+            "date": author.get("date"),
+            "url": entry.get("html_url"),
+        })
+    return commits
+
+
+def fetch_commits(owner: str, repo: str, *, limit: int = 10, opener: Callable = urlopen, timeout: float = GITHUB_API_TIMEOUT_SECONDS) -> list[dict]:
+    _validate_owner_repo(owner, repo)
+    limit = max(1, min(limit, 30))
+    url = f"https://api.github.com/repos/{quote(owner)}/{quote(repo)}/commits?per_page={limit}"
+    request = Request(url, headers={"User-Agent": "DeployWatch-Investigation/0.1", "Accept": "application/vnd.github+json"})
+    try:
+        with opener(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise CompareError(f"GitHub refused the commits request (HTTP {exc.code}).", status_code=429 if exc.code in (403,429) else 502, code="commits_rate_limited" if exc.code in (403,429) else "commits_failed") from None
+    except (URLError, TimeoutError, OSError):
+        raise CompareError("Could not reach GitHub for recent commits.") from None
+    except ValueError:
+        raise CompareError("GitHub returned an unreadable commits response.") from None
+    return parse_commits_payload(payload)

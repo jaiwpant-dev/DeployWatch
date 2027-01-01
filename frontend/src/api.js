@@ -70,6 +70,9 @@ export const api = {
   listDeployments: (id) => request(`/projects/${id}/deployments`),
   listChecks: (monitorId, range) => request(`/monitors/${monitorId}/checks?range=${range}`),
   getTimeline: (id, range) => request(`/projects/${id}/timeline?range=${range}`),
+  getChangedFiles: (projectId, deploymentId) => request(`/projects/${projectId}/deployments/${deploymentId}/changed-files`),
+  getCommits: (id) => request(`/projects/${id}/commits?limit=10`),
+  getCodeMap: (repositoryId) => request(`/engine/repositories/${repositoryId}/map`),
   // Investigation read: latest result, or 404 when none is available yet.
   getInvestigation: (incidentId) => request(`/incidents/${incidentId}/investigation`),
 
