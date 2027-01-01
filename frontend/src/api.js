@@ -95,13 +95,14 @@ export const api = {
   recordMyDeployment: (id, commitSha) =>
     post(`/me/projects/${id}/deployments`, { commit_sha: commitSha }, { auth: true }),
   // One-click GitHub setup: start returns the GitHub authorize URL;
-  // after the callback the browser returns with ?github=<session>
-  // and the repo picker finishes setup (webhook auto-created).
+  // The connection persists server-side (encrypted) until disconnect;
+  // the repo picker reuses it with no re-authorize.
   githubStatus: () => request("/auth/github/status"),
   githubStart: () => post("/auth/github/start", {}, { auth: true }),
-  githubRepos: (sessionId) =>
-    request(`/me/github/repos?session_id=${encodeURIComponent(sessionId)}`, { auth: true }),
-  githubSetup: (sessionId, repoFullName, name, url) =>
+  githubConnection: () => request("/me/github/status", { auth: true }),
+  githubDisconnect: () => post("/me/github/disconnect", {}, { auth: true }),
+  githubRepos: () => request("/me/github/repos", { auth: true }),
+  githubSetup: (repoFullName, name, url) =>
     post("/me/github/setup",
-      { session_id: sessionId, repo_full_name: repoFullName, name, url }, { auth: true }),
+      { repo_full_name: repoFullName, name, url }, { auth: true }),
 };

@@ -52,6 +52,18 @@ def _ensure_user_project_columns() -> None:
                         "INTEGER NOT NULL DEFAULT 0"
                     )
                 )
+        # Persistent GitHub connection columns (Alembic 0007 canonical).
+        for name, ddl in (
+            ("github_token_encrypted", "TEXT"),
+            ("github_login", "VARCHAR(100)"),
+            ("github_connected_at", "TIMESTAMP WITH TIME ZONE"
+             if engine.dialect.name == "postgresql" else "DATETIME"),
+        ):
+            if name not in user_columns:
+                with engine.begin() as connection:
+                    connection.execute(
+                        text(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+                    )
     if "projects" not in inspector.get_table_names():
         return
     columns = {c["name"]: c for c in inspector.get_columns("projects")}

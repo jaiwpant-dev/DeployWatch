@@ -53,6 +53,16 @@ class User(Base):
     token_version: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0"
     )
+    # Persistent GitHub connection (one-click setup): the OAuth token
+    # is stored encrypted only (app/core/token_crypto.py), never
+    # plaintext, and cleared on disconnect. Null = not connected.
+    github_token_encrypted: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    github_login: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    github_connected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     projects: Mapped[list[Project]] = relationship(back_populates="owner")

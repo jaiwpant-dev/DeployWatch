@@ -2,12 +2,13 @@
 
 Flow: signed-in user clicks Connect GitHub -> GitHub authorize
 (scope admin:repo_hook + read:user only, no code-read scope) ->
-callback exchanges the code, lists the user's repos, and keeps the
-access token in process memory for ten minutes (never in the DB,
-never sent to the browser). The user picks a repo + website URL and
-POST /me/github/setup creates project + monitor, imports the repo
-for Code Maps, and auto-creates the webhook. The token is discarded
-after setup.
+callback exchanges the code and stores the access token encrypted
+on the user row (never plaintext, never sent to the browser), so
+the connection persists across logins until the user disconnects
+(POST /me/github/disconnect revokes at GitHub and clears it). The
+user picks a repo + website URL and POST /me/github/setup creates
+project + monitor, imports the repo for Code Maps, and auto-creates
+the webhook, reusing the stored token with no re-authorize.
 
 Fails closed with 503 until GITHUB_OAUTH_CLIENT_ID and
 GITHUB_OAUTH_CLIENT_SECRET are set in the environment.
@@ -21,6 +22,7 @@ import hmac
 import json
 import secrets
 import time
+from datetime import UTC, datetime
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -37,6 +39,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.ssrf import UnsafeUrlError, validate_public_url
+from app.core.token_crypto import decrypt_token, encrypt_token
 from app.deploywatch.models import Monitor, Project, User
 
 router = APIRouter(tags=["github-oauth"])
@@ -118,7 +121,8 @@ def github_start(user: CurrentUser, request: Request) -> dict:
 
 
 @router.get("/auth/github/callback")
-def github_callback(code: str, state: str, request: Request) -> RedirectResponse:
+def github_callback(code: str, state: str, request: Request,
+                    db: DbSession) -> RedirectResponse:
     cid, secret = _configured()
     user_id = _verify_state(state)
     resp = _github("POST", "https://github.com/login/oauth/access_token", json={
@@ -128,15 +132,52 @@ def github_callback(code: str, state: str, request: Request) -> RedirectResponse
     token = resp.json().get("access_token") if resp.status_code == 200 else None
     if not token:
         raise ApiError(400, "github_oauth_failed", "GitHub sign-in failed. Please retry.")
-    repos_resp = _github(
+    user = db.get(User, user_id)
+    if user is None:
+        raise ApiError(400, "invalid_state", "GitHub sign-in expired. Please retry.")
+    me = _github("GET", "https://api.github.com/user", token=token)
+    login = me.json().get("login") if me.status_code == 200 else None
+    user.github_token_encrypted = encrypt_token(token)
+    user.github_login = login
+    user.github_connected_at = datetime.now(UTC)
+    db.commit()
+    frontend = settings.frontend_url.rstrip("/")
+    return RedirectResponse(f"{frontend}/#/account?github=connected", status_code=302)
+
+
+def _stored_token(user: User, db: Session) -> str:
+    """Decrypt the persistent token; clear + honest error if unusable."""
+    if not user.github_token_encrypted:
+        raise ApiError(400, "github_not_connected",
+                       "GitHub is not connected. Click Connect GitHub first.")
+    token = decrypt_token(user.github_token_encrypted)
+    if not token:
+        _clear_connection(user, db)
+        raise ApiError(400, "github_reconnect_needed",
+                       "GitHub connection could not be read. Please reconnect GitHub.")
+    return token
+
+
+def _clear_connection(user: User, db: Session) -> None:
+    user.github_token_encrypted = None
+    user.github_login = None
+    user.github_connected_at = None
+    db.commit()
+
+
+def _fetch_repos(token: str) -> list[dict]:
+    resp = _github(
         "GET",
         "https://api.github.com/user/repos?per_page=100&sort=updated"
         "&affiliation=owner,collaborator,organization_member",
         token=token,
     )
+    if resp.status_code == 401:
+        raise ApiError(400, "github_reconnect_needed",
+                       "GitHub access was revoked. Please reconnect GitHub.")
     repos = []
-    if repos_resp.status_code == 200:
-        for repo in repos_resp.json():
+    if resp.status_code == 200:
+        for repo in resp.json():
             if repo.get("permissions", {}).get("admin"):
                 repos.append({
                     "full_name": repo["full_name"],
@@ -144,13 +185,30 @@ def github_callback(code: str, state: str, request: Request) -> RedirectResponse
                     "private": bool(repo.get("private")),
                     "homepage": repo.get("homepage") or "",
                 })
-    session_id = secrets.token_urlsafe(24)
-    _sessions[session_id] = {
-        "user_id": user_id, "token": token, "repos": repos,
-        "exp": time.time() + _SESSION_TTL,
-    }
-    frontend = settings.frontend_url.rstrip("/")
-    return RedirectResponse(f"{frontend}/#/account?github={session_id}", status_code=302)
+    return repos
+
+
+@router.get("/me/github/status")
+def github_connection_status(user: CurrentUser) -> dict:
+    return {"connected": bool(user.github_token_encrypted),
+            "login": user.github_login if user.github_token_encrypted else None}
+
+
+@router.post("/me/github/disconnect")
+def github_disconnect(user: CurrentUser, db: DbSession) -> dict:
+    token = (decrypt_token(user.github_token_encrypted)
+             if user.github_token_encrypted else None)
+    if token:
+        # Best-effort revoke at GitHub; local clear happens regardless.
+        try:
+            cid, secret = _configured()
+            _github("DELETE", f"https://api.github.com/applications/{cid}/grant",
+                    json={"access_token": token},
+                    auth=(cid, secret))
+        except ApiError:
+            pass
+    _clear_connection(user, db)
+    return {"connected": False, "login": None}
 
 
 def _session(session_id: str, user: User) -> dict:
@@ -163,12 +221,21 @@ def _session(session_id: str, user: User) -> dict:
 
 
 @router.get("/me/github/repos")
-def github_repos(session_id: str, user: CurrentUser) -> dict:
-    return {"repos": _session(session_id, user)["repos"]}
+def github_repos(user: CurrentUser, db: DbSession,
+                 session_id: str | None = None) -> dict:
+    if session_id and session_id != "connected":
+        return {"repos": _session(session_id, user)["repos"]}
+    token = _stored_token(user, db)
+    try:
+        return {"repos": _fetch_repos(token)}
+    except ApiError as exc:
+        if exc.code == "github_reconnect_needed":
+            _clear_connection(user, db)
+        raise
 
 
 class GitHubSetup(BaseModel):
-    session_id: str
+    session_id: str | None = None
     repo_full_name: str = Field(min_length=3, max_length=200)
     name: str = Field(min_length=1, max_length=200)
     url: str = Field(min_length=1, max_length=500)
@@ -200,8 +267,18 @@ def _ensure_webhook(token: str, full_name: str, payload_url: str) -> str:
 def github_setup(payload: GitHubSetup, user: CurrentUser,
                  db: DbSession, request: Request) -> dict:
     _configured()
-    entry = _session(payload.session_id, user)
-    repo = next((r for r in entry["repos"]
+    if payload.session_id and payload.session_id != "connected":
+        entry = _session(payload.session_id, user)
+        token, repos = entry["token"], entry["repos"]
+    else:
+        token = _stored_token(user, db)
+        try:
+            repos = _fetch_repos(token)
+        except ApiError as exc:
+            if exc.code == "github_reconnect_needed":
+                _clear_connection(user, db)
+            raise
+    repo = next((r for r in repos
                  if r["full_name"] == payload.repo_full_name), None)
     if repo is None:
         raise ApiError(422, "repo_not_available",
@@ -247,8 +324,9 @@ def github_setup(payload: GitHubSetup, user: CurrentUser,
     db.refresh(project)
 
     payload_url = f"{str(request.base_url).rstrip('/')}/webhooks/github"
-    webhook_status = _ensure_webhook(entry["token"], repo["full_name"], payload_url)
-    _sessions.pop(payload.session_id, None)  # token discarded after setup
+    webhook_status = _ensure_webhook(token, repo["full_name"], payload_url)
+    if payload.session_id:
+        _sessions.pop(payload.session_id, None)  # legacy session only; persistent token stays
     body = _my_project_dict(db, project)
     body["webhook"] = webhook_status
     return body

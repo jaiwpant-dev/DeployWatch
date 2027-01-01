@@ -80,7 +80,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [deploySha, setDeploySha] = useState({});
   const [recordingId, setRecordingId] = useState(null);
   const [githubConfigured, setGithubConfigured] = useState(false);
-  const [githubSession, setGithubSession] = useState("");
+  const [githubConnection, setGithubConnection] = useState(null);
   const [githubRepos, setGithubRepos] = useState(null);
   const [githubRepo, setGithubRepo] = useState("");
   const [githubName, setGithubName] = useState("");
@@ -136,13 +136,22 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
 
   useEffect(() => {
     api.githubStatus().then((b) => setGithubConfigured(Boolean(b.configured))).catch(() => {});
-    const match = window.location.hash.match(/[?&]github=([^&]+)/);
-    if (match) setGithubSession(decodeURIComponent(match[1]));
+    if (/[?&]github=connected/.test(window.location.hash)) {
+      window.history.replaceState(null, "", "#/account");
+      setNotice("GitHub connected. It stays connected until you disconnect it.");
+    }
   }, []);
 
   useEffect(() => {
-    if (!user || !githubSession) return;
-    api.githubRepos(githubSession)
+    if (!user) { setGithubConnection(null); setGithubRepos(null); return; }
+    api.githubConnection()
+      .then((b) => setGithubConnection(b))
+      .catch(() => setGithubConnection({ connected: false, login: null }));
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || !githubConnection?.connected) return;
+    api.githubRepos()
       .then((body) => {
         setGithubRepos(body.repos || []);
         if (body.repos?.length) {
@@ -151,8 +160,14 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
           setGithubUrl(body.repos[0].homepage || "");
         }
       })
-      .catch((err) => setGithubError(friendlyError(err, "GitHub connection expired. Connect again.")));
-  }, [user, githubSession]);
+      .catch((err) => {
+        setGithubError(friendlyError(err, "Could not load GitHub repositories. Please retry."));
+        if (err?.code === "github_reconnect_needed" || err?.code === "github_not_connected") {
+          setGithubConnection({ connected: false, login: null });
+          setGithubRepos(null);
+        }
+      });
+  }, [user, githubConnection?.connected]);
 
   async function connectGithub() {
     setGithubError("");
@@ -162,6 +177,22 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
       window.location.href = body.authorize_url;
     } catch (err) {
       setGithubError(friendlyError(err, "Could not start GitHub connect. Please retry."));
+      setGithubBusy(false);
+    }
+  }
+
+  async function disconnectGithub() {
+    setGithubBusy(true);
+    setGithubError("");
+    try {
+      await api.githubDisconnect();
+      setGithubConnection({ connected: false, login: null });
+      setGithubRepos(null);
+      setNotice("GitHub disconnected.");
+      onToast?.("GitHub disconnected.");
+    } catch (err) {
+      setGithubError(friendlyError(err, "Could not disconnect GitHub. Please retry."));
+    } finally {
       setGithubBusy(false);
     }
   }
@@ -176,10 +207,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
     setGithubBusy(true);
     setGithubError("");
     try {
-      const created = await api.githubSetup(githubSession, githubRepo, githubName.trim(), url);
-      setGithubSession("");
-      setGithubRepos(null);
-      window.history.replaceState(null, "", "#/account");
+      const created = await api.githubSetup(githubRepo, githubName.trim(), url);
       await loadMine();
       onProjectsChanged?.();
       setNotice(`“${created.name}” is set up — monitoring, code map and webhook (${created.webhook}) are live. No manual webhook needed.`);
@@ -435,7 +463,17 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
           </div>
         </div>
         {githubError && <div className="banner banner-error" role="alert">{githubError}</div>}
-        {!githubSession && (
+        {githubConnection?.connected && (
+          <p className="muted small">
+            GitHub connected{githubConnection.login ? ` as @${githubConnection.login}` : ""} — it
+            stays connected until you disconnect.{" "}
+            <button type="button" className="ghost" disabled={githubBusy}
+              onClick={disconnectGithub}>
+              {githubBusy ? "Working…" : "Disconnect GitHub"}
+            </button>
+          </p>
+        )}
+        {!githubConnection?.connected && (
           githubConfigured ? (
             <button type="button" className="primary btn-loading" disabled={githubBusy || atLimit}
               onClick={connectGithub} aria-busy={githubBusy}>
@@ -446,10 +484,10 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
             <p className="muted small">One-click GitHub setup is not enabled on this deployment yet. You can still add a website manually below.</p>
           )
         )}
-        {githubSession && githubRepos === null && !githubError && (
+        {githubConnection?.connected && githubRepos === null && !githubError && (
           <SkeletonRows label="Loading your GitHub repositories" />
         )}
-        {githubSession && githubRepos !== null && (
+        {githubConnection?.connected && githubRepos !== null && (
           <form className="form add-site-form" onSubmit={submitGithubSetup} noValidate>
             <div className="field">
               <label htmlFor="github-repo">Repository</label>
