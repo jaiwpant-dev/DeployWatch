@@ -288,6 +288,21 @@ def run_due_checks(
                 last = last.replace(tzinfo=UTC)
             if last <= cutoff:
                 due.append(monitor)
+        # Fairness under the run budget: never-checked monitors first,
+        # then the longest-waiting. The due list was previously in
+        # unspecified DB order, so when slow monitors exhausted the
+        # budget the same tail monitors were deferred every run and a
+        # new user's down website could stay unchecked (no incident)
+        # indefinitely while older monitors stayed fresh.
+        def _wait_key(monitor: Monitor) -> tuple[bool, datetime]:
+            last = monitor.last_checked_at
+            if last is None:
+                return (False, datetime.min.replace(tzinfo=UTC))
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=UTC)
+            return (True, last)
+
+        due.sort(key=_wait_key)
         opened = closed = checked = 0
         started = time.monotonic()
         for monitor in due:
