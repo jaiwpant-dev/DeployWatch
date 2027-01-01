@@ -83,7 +83,7 @@ def _user_dict(user: User) -> dict:
 
 
 def _auth_response(user: User) -> dict:
-    token, expires_in = issue_token(user.id, user.email)
+    token, expires_in = issue_token(user.id, user.email, user.token_version or 0)
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -158,6 +158,14 @@ def login(payload: AuthLogin, request: Request, db: DbSession) -> dict:
         raise ApiError(401, "invalid_credentials", "Email or password is incorrect.")
     _login_failures.pop(key, None)
     return _auth_response(user)
+
+
+@router.post("/auth/logout")
+def logout(user: CurrentUser, db: DbSession) -> dict:
+    """Revoke every outstanding token for this user (server-side)."""
+    user.token_version = (user.token_version or 0) + 1
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/auth/me")

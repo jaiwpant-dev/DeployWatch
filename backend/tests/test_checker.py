@@ -163,3 +163,19 @@ def test_run_due_checks_skips_when_run_in_progress(db_session):
     finally:
         checker._run_lock.release()
     assert result == {"checked": 0, "opened_incidents": 0, "closed_incidents": 0}
+
+
+def test_run_due_checks_early_trigger_still_checks(db_session) -> None:
+    # Trigger landing a few seconds before the strict 5-minute mark
+    # must still check (else the next trigger is 10 minutes later),
+    # while an immediate duplicate trigger checks nothing.
+    from datetime import UTC, datetime, timedelta
+
+    _project_monitor(db_session)
+    client = _client(lambda req: httpx.Response(200, text="ok"))
+    start = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    assert checker.run_due_checks(db_session, client=client, now=start)["checked"] == 1
+    early = start + timedelta(seconds=295)
+    assert checker.run_due_checks(db_session, client=client, now=early)["checked"] == 1
+    duplicate = early + timedelta(seconds=10)
+    assert checker.run_due_checks(db_session, client=client, now=duplicate)["checked"] == 0
