@@ -82,24 +82,47 @@ def test_bucket_math_cold_exclusion_and_gap(db_session):
     db_session.commit()
 
     body = project_timeline(db_session, project, "24h", now=NOW)
-    assert body["bucket_seconds"] == 3600
-    assert len(body["latency_buckets"]) == 24
+    # 15-minute buckets: 96 points over a day, so each checker run
+    # visibly adds to the graph instead of one point per hour.
+    assert body["bucket_seconds"] == 900
+    assert len(body["latency_buckets"]) == 96
 
+    # Bucket 0 (0-15m): one good sample.
     first = body["latency_buckets"][0]
-    assert first["median_ms"] == 250
-    assert first["p95_ms"] == 400
-    assert first["sample_count"] == 4
-    assert first["check_count"] == 6  # smoke check excluded from the count
-    assert first["failed_count"] == 1
-    assert first["cold_start_count"] == 1
-    assert len(first["cold_start_marks"]) == 1
+    assert first["median_ms"] == 100
+    assert first["sample_count"] == 1
+    # Bucket 1 (15-30m): two samples -> median 250, p95 300.
+    second = body["latency_buckets"][1]
+    assert second["median_ms"] == 250
+    assert second["p95_ms"] == 300
+    assert second["sample_count"] == 2
+    # Bucket 3 (45-60m): cold start marked/excluded, failure counted,
+    # smoke check excluded from the count entirely.
+    third = body["latency_buckets"][3]
+    assert third["check_count"] == 2
+    assert third["failed_count"] == 1
+    assert third["cold_start_count"] == 1
+    assert len(third["cold_start_marks"]) == 1
 
-    # Bucket 1 has no checks at all: a preserved gap, not a zero.
-    gap = body["latency_buckets"][1]
+    # Bucket 4 has no checks at all: a preserved gap, not a zero.
+    gap = body["latency_buckets"][4]
     assert gap["median_ms"] is None
     assert gap["p95_ms"] is None
     assert gap["sample_count"] == 0
     assert gap["check_count"] == 0
+
+
+def test_one_hour_five_minute_buckets(db_session):
+    project, monitor = _seed(db_session)
+    # One check per 5-minute checker run: each lands in its own bucket.
+    for minutes, latency in [(50, 100), (40, 120), (30, 140), (5, 160)]:
+        _check(db_session, monitor, NOW - timedelta(minutes=minutes), latency)
+    db_session.commit()
+    body = project_timeline(db_session, project, "1h", now=NOW)
+    assert body["bucket_seconds"] == 300
+    assert len(body["latency_buckets"]) == 12
+    filled = [b for b in body["latency_buckets"] if b["median_ms"] is not None]
+    assert [b["median_ms"] for b in filled] == [100, 120, 140, 160]
 
 
 def test_seven_day_buckets(db_session):
@@ -206,8 +229,13 @@ def test_timeline_endpoint_shape_and_errors(client, project):
     assert body["range"] == "24h"
     assert body["deployments"] == []
     assert body["incidents"] == []
-    assert len(body["latency_buckets"]) == 24
+    assert len(body["latency_buckets"]) == 96
     assert all(b["median_ms"] is None for b in body["latency_buckets"])
+
+    hour = client.get(f"/projects/{project['id']}/timeline?range=1h")
+    assert hour.status_code == 200
+    assert hour.json()["bucket_seconds"] == 300
+    assert len(hour.json()["latency_buckets"]) == 12
 
     month = client.get(f"/projects/{project['id']}/timeline?range=30d")
     assert month.status_code == 200
@@ -253,7 +281,7 @@ def test_regular_checker_check_stamped_with_deployment_enters_band(
     assert smoke.is_smoke is True
 
     body = project_timeline(db_session, project, "24h", now=NOW)
-    bucket = body["latency_buckets"][-1]
+    bucket = body["latency_buckets"][-2]  # 15-min bucket holding NOW-30m
     assert bucket["check_count"] == 1  # regular in, smoke out
     assert bucket["sample_count"] == 1
     assert bucket["median_ms"] is not None

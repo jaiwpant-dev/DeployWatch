@@ -439,7 +439,7 @@ def list_checks(
     monitor_id: str,
     db: DbSession,
     user: OptionalUser,
-    range_: str = Query(default="24h", alias="range", pattern="^(24h|7d|30d)$"),
+    range_: str = Query(default="24h", alias="range", pattern="^(1h|24h|7d|30d)$"),
 ) -> dict:
     monitor = db.get(Monitor, monitor_id)
     if monitor is None:
@@ -448,7 +448,7 @@ def list_checks(
         _get_visible_project(db, monitor.project_id, user)
     except ApiError:
         raise ApiError(404, "not_found", "Monitor not found.") from None
-    hours = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}[range_]
+    hours = {"1h": 1, "24h": 24, "7d": 24 * 7, "30d": 24 * 30}[range_]
     since = datetime.now(UTC) - timedelta(hours=hours)
     checks = db.scalars(
         select(Check)
@@ -575,7 +575,7 @@ def get_timeline(
     project_id: str,
     db: DbSession,
     user: OptionalUser,
-    range_: str = Query(default="24h", alias="range", pattern="^(24h|7d|30d)$"),
+    range_: str = Query(default="24h", alias="range", pattern="^(1h|24h|7d|30d)$"),
 ) -> dict:
     """Deployment chart data in one read (additive; no frozen shape changes).
 

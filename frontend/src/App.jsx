@@ -138,7 +138,7 @@ export default function App() {
     setMonitors([]); setIncidents([]); setDeployments([]);
     setUser(nextUser); setAuthChecked(true);
   }, []);
-  const [range, setRange] = useState("24h");
+  const [range, setRange] = useState("1h");
   const [, setNowTick] = useState(0);
   useEffect(() => { const t = setInterval(() => setNowTick((v) => v + 1), 30000); return () => clearInterval(t); }, []);
 
@@ -214,7 +214,7 @@ export default function App() {
   }, [query, selectedIncidentId, navOpen]);
 
 
-  const rangeLabel = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" }[range] || "selected range";
+  const rangeLabel = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" }[range] || "selected range";
   const health = detail?.health;
   const openIncidents = incidents.filter((i) => !i.closed_at);
   // Honest state: no regular check has run yet (health unknown / no
@@ -390,6 +390,7 @@ export default function App() {
         <div className="drawer-actions">
           <label className="drawer-range"><span className="muted small">Time range</span>
             <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range">
+              <option value="1h">Last hour</option>
               <option value="24h">Last 24 hours</option>
               <option value="7d">Last 7 days</option>
               <option value="30d">Last 30 days</option>
@@ -446,6 +447,7 @@ export default function App() {
           <div className="topbar-title"><strong>{detail?.name || "DeployWatch"}</strong><span className="topbar-status muted small"><i className={`dot ${openIncidents.length > 0 ? "dot-red" : notCheckedYet ? "dot-grey" : "dot-green"}`} />{statusLabel}</span></div>
           <div className="top-actions">
             <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range" className="range-select">
+              <option value="1h">Last hour</option>
               <option value="24h">Last 24 hours</option>
               <option value="7d">Last 7 days</option>
               <option value="30d">Last 30 days</option>
