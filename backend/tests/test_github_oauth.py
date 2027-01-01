@@ -80,7 +80,7 @@ def test_setup_creates_project_and_webhook(client, db_session, monkeypatch):
     assert body["webhook"] == "created"
     assert body["github_owner"] == "me"
     assert body["monitors"]
-    hook = [c for c in calls if c[0] == "POST"][0]
+    hook = next(c for c in calls if c[0] == "POST")
     assert hook[2]["events"] == ["push", "deployment_status"]
     assert hook[2]["config"]["url"].endswith("/webhooks/github")
     # Token session discarded after setup.
