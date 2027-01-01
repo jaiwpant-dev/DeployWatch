@@ -80,3 +80,6 @@ its only home. Never send the key or the secret in chat.
 - Disconnecting in DeployWatch unlinks the installation locally;
   fully removing access is GitHub → Settings → Applications →
   DeployWatch → Uninstall.
+
+> Note: the manual per-repository webhook setup remains available for
+> the demo projects; one-click connect is for signed-in users.
