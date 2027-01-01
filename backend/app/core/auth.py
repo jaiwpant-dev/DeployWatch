@@ -17,11 +17,9 @@ shorter than 32 characters every auth endpoint fails closed with
 503, in public demo mode and locally alike, rather than issuing
 tokens anyone could forge.
 
-Known Phase 1 limits (documented, not hidden): no email verification
-or password reset yet, and tokens are stateless, so a token stays
-valid until it expires (default 24h) even after a password change;
-deleting the user row does invalidate it, because the subject is
-looked up on every request.
+Known limits (documented, not hidden): no email verification or
+password reset yet. Logout revokes outstanding tokens server-side by
+bumping users.token_version (tokens carry their issue version).
 """
 
 from __future__ import annotations
@@ -148,7 +146,7 @@ def verify_dummy_password(password: str) -> None:
     verify_password(password, _dummy_hash)
 
 
-def issue_token(user_id: str, email: str) -> tuple[str, int]:
+def issue_token(user_id: str, email: str, token_version: int = 0) -> tuple[str, int]:
     """Return (bearer token, expires_in seconds) for a user."""
     secret = require_auth_configured()
     now = int(time.time())
@@ -162,6 +160,7 @@ def issue_token(user_id: str, email: str) -> tuple[str, int]:
         "iat": now,
         "exp": now + ttl,
         "jti": secrets.token_urlsafe(16),
+        "tv": token_version,
     }
     signing_input = ".".join(
         [
@@ -235,6 +234,10 @@ def require_current_user(
     from app.deploywatch.models import User
 
     user = db.get(User, payload["sub"])
+    # Logout bumps users.token_version; a token issued before that
+    # (copied or otherwise) no longer matches and is rejected.
+    if user is not None and payload.get("tv", 0) != (user.token_version or 0):
+        raise ApiError(401, "unauthorized", "A valid bearer token is required.")
     if user is None:
         raise ApiError(401, "unauthorized", "A valid bearer token is required.")
     return user

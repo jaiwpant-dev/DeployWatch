@@ -82,6 +82,7 @@ export const api = {
   register: (email, password) => post("/auth/register", { email, password }),
   login: (email, password) => post("/auth/login", { email, password }),
   me: () => request("/auth/me", { auth: true }),
+  logout: () => request("/auth/logout", { method: "POST", auth: true }),
   listMyProjects: () => request("/me/projects", { auth: true }),
   createMyProject: (name, url, githubUrl) =>
     post("/me/projects", { name, url, ...(githubUrl ? { github_url: githubUrl } : {}) }, { auth: true }),

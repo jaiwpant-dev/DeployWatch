@@ -235,7 +235,13 @@ def run_due_checks(
         return {"checked": 0, "opened_incidents": 0, "closed_incidents": 0}
     try:
         moment = now or datetime.now(UTC)
-        cutoff = moment - timedelta(seconds=settings.checker_interval_seconds)
+        # Due-window guard: a monitor is due once it is within 60s of
+        # its interval, so a trigger landing a few seconds early still
+        # checks it (strict interval made early triggers skip, causing
+        # 10-minute gaps), while a duplicate trigger inside the same
+        # window finds nothing due (no duplicate checks).
+        due_after = max(60, settings.checker_interval_seconds - 60)
+        cutoff = moment - timedelta(seconds=due_after)
         monitors = db.scalars(select(Monitor)).all()
         due = []
         for monitor in monitors:

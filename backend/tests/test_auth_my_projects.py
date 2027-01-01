@@ -426,3 +426,20 @@ def test_user_website_private_everywhere_demo_public(
     # Demo project stays publicly readable without any login.
     assert client.get(f"/projects/{project['id']}").status_code == 200
     assert client.get(f"/projects/{project['id']}/monitors").status_code == 200
+
+
+def test_logout_revokes_token(client) -> None:
+    body = _register(client, email="logout@example.com").json()
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    assert client.get("/auth/me", headers=headers).status_code == 200
+    assert client.post("/auth/logout", headers=headers).status_code == 200
+    # Copied old token is dead server-side, not just cleared locally.
+    assert client.get("/auth/me", headers=headers).status_code == 401
+    # Fresh login issues a working token at the new version.
+    login = client.post(
+        "/auth/login",
+        json={"email": "logout@example.com", "password": PASSWORD},
+    )
+    assert login.status_code == 200
+    fresh = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/auth/me", headers=fresh).status_code == 200
