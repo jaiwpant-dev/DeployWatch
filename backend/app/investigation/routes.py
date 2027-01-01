@@ -30,11 +30,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.auth import optional_current_user
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.security import require_access_key
 from app.deploywatch.engine_hook import ensure_project_snapshot
-from app.deploywatch.models import Deployment, Incident, Investigation, Monitor
+from app.deploywatch.models import Deployment, Incident, Investigation, Monitor, Project
 from app.engine.config import get_engine_settings
 from app.engine.storage import (
     list_repository_files,
@@ -47,6 +48,7 @@ from app.investigation.service import build_investigation
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
+OptionalUser = Annotated[object | None, Depends(optional_current_user)]
 
 # Injectable seams for tests (mocked network / snapshot / LLM).
 compare_fetcher = fetch_compare
@@ -149,8 +151,16 @@ def _build(db: Session, incident: Incident) -> dict[str, Any]:
 
 
 @router.get("/incidents/{incident_id}/investigation")
-def get_investigation(incident_id: str, db: DbSession) -> dict:
-    _get_incident(db, incident_id)
+def get_investigation(incident_id: str, db: DbSession, user: OptionalUser) -> dict:
+    incident = _get_incident(db, incident_id)
+    # A user-added website's incidents are private to its owner;
+    # demo incidents stay public view-only.
+    monitor = db.get(Monitor, incident.monitor_id)
+    project = db.get(Project, monitor.project_id) if monitor else None
+    if project is not None and project.owner_id is not None and (
+        user is None or user.id != project.owner_id
+    ):
+        raise ApiError(404, "not_found", "Incident not found.")
     row = db.scalar(
         select(Investigation)
         .where(Investigation.incident_id == incident_id)

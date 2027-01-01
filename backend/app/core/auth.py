@@ -238,3 +238,22 @@ def require_current_user(
     if user is None:
         raise ApiError(401, "unauthorized", "A valid bearer token is required.")
     return user
+
+
+def optional_current_user(
+    db: Annotated[Session, Depends(get_db)],
+    authorization: Annotated[str | None, Header()] = None,
+):
+    """Best-effort user for mixed public/private reads.
+
+    Returns None (never raises) when accounts are unconfigured, no
+    bearer token is sent, or the token is invalid/expired: demo
+    (owner-null) data stays publicly readable exactly as before,
+    while owner-only data simply looks "not found" to everyone
+    except its owner. Authenticated endpoints keep using
+    require_current_user, which still fails closed.
+    """
+    try:
+        return require_current_user(db, authorization)
+    except ApiError:
+        return None

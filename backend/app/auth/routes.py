@@ -11,9 +11,9 @@
 Everything here fails closed with 503 until DEPLOYWATCH_AUTH_SECRET
 is configured (see app/core/auth.py). Public reads and the access-key
 admin paths are untouched: demo (owner-null) projects stay publicly
-readable and admin-managed exactly as before. User projects are also
-visible through the existing public reads (URL and status only; the
-owner's identity/email is never exposed there).
+readable (view-only) and admin-managed exactly as before. User-added
+websites are private: they never appear in public reads and are only
+visible to their owner with a valid bearer token.
 """
 
 from __future__ import annotations
