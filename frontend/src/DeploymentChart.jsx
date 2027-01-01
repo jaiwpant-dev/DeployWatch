@@ -44,13 +44,14 @@ const NODE_STROKE = { passed: "#3FB970", failed: "#E5534B", pending: "#E0A030" }
 const firstLine = (v) => (v ? String(v).split(/\r?\n/)[0].trim() : "");
 
 export default function DeploymentChart({ projectId, onSelectDeployment, range: rangeProp, onRangeChange }) {
-  const [rangeState, setRangeState] = useState("24h");
+  const [rangeState, setRangeState] = useState("1h");
   const range = rangeProp || rangeState;
   const setRange = (v) => { setRangeState(v); onRangeChange?.(v); };
   const [timeline, setTimeline] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState(null);
   const [changed, setChanged] = useState(null);
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
   useEffect(() => {
@@ -59,27 +60,32 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+  const load = useCallback(async (silent = false) => {
+    if (!silent) { setLoading(true); setError(""); }
     try {
       const body = await api.getTimeline(projectId, range);
       setTimeline(body);
+      setLastUpdated(new Date());
+      setError("");
       setSelectedId((current) =>
         body.deployments.some((d) => d.id === current)
           ? current
           : body.deployments[body.deployments.length - 1]?.id || null,
       );
     } catch (err) {
-      setError(err.message);
-      setTimeline(null);
+      // A failed silent refresh keeps the last good graph on screen.
+      if (!silent) { setError(err.message); setTimeline(null); }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [projectId, range]);
 
   useEffect(() => {
     load();
+    // Live graph: silently re-read every minute so each 5-minute
+    // checker run adds its point without a manual refresh.
+    const timer = setInterval(() => load(true), 60000);
+    return () => clearInterval(timer);
   }, [load]);
 
   const selected = useMemo(
@@ -106,11 +112,13 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
     const end = new Date(timeline.window_end).getTime();
     const x = (value) =>
       PAD.left + ((new Date(value).getTime() - start) / (end - start)) * PLOT_W;
-    const maxP95 = Math.max(
-      100,
-      ...timeline.latency_buckets.map((b) => b.p95_ms || 0),
-    );
-    const yMax = maxP95 * 1.15;
+    // Robust scale: one p95 spike must not flatten the whole band.
+    // Scale to the upper quartile of p95 values (and at least 1.6x the
+    // highest median); rarer spikes clip at the top, labels stay honest.
+    const p95s = timeline.latency_buckets.map((b) => b.p95_ms).filter((v) => v != null).sort((a, b) => a - b);
+    const medians = timeline.latency_buckets.map((b) => b.median_ms).filter((v) => v != null);
+    const q75 = p95s.length ? p95s[Math.min(p95s.length - 1, Math.floor(p95s.length * 0.75))] : 100;
+    const yMax = Math.max(120, q75 * 1.2, (medians.length ? Math.max(...medians) : 0) * 1.6);
     const y = (ms) => PAD.top + PLOT_H - (ms / yMax) * PLOT_H;
 
     // Band segments break at gap buckets (null median/p95).
@@ -160,10 +168,11 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
             starts marked and gaps shown as gaps. Green means the smoke check
             passed; red means it definitely failed. An incident after a
             deployment is labelled suspected, never blamed.
+            {lastUpdated ? ` Updated ${lastUpdated.toLocaleTimeString()}; new checks appear automatically.` : ""}
           </p>
         </div>
         <div className="chart-controls" role="group" aria-label="Timeline range">
-          {[["24h","24H"],["7d","7D"],["30d","30D"]].map(([value,label]) => (
+          {[["1h","1H"],["24h","24H"],["7d","7D"],["30d","30D"]].map(([value,label]) => (
             <button
               key={value}
               type="button"
@@ -174,7 +183,7 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
               {label}
             </button>
           ))}
-          <button type="button" className="chart-refresh" onClick={load}>
+          <button type="button" className="chart-refresh" onClick={() => load()}>
             Refresh
           </button>
         </div>
@@ -198,6 +207,11 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
             role="img"
             aria-label={`Deployment timeline for the last ${range}: ${timeline.deployments.length} deployments, ${timeline.incidents.length} incidents`}
           >
+            <defs>
+              <clipPath id="chart-plot-clip">
+                <rect x={PAD.left} y={PAD.top} width={PLOT_W} height={PLOT_H} />
+              </clipPath>
+            </defs>
             {/* Latency gridlines */}
             {[0, 0.5, 1].map((fraction) => {
               const ms = geometry.yMax * fraction;
@@ -223,7 +237,7 @@ export default function DeploymentChart({ projectId, onSelectDeployment, range: 
                 .map((p) => `${p.x},${geometry.y(p.median)}`)
                 .join(" ");
               return (
-                <g key={index}>
+                <g key={index} clipPath="url(#chart-plot-clip)">
                   {segment.length > 1 && (
                     <polygon points={`${top} ${bottom}`} className="chart-band" />
                   )}
