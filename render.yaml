@@ -35,6 +35,11 @@ services:
       # HMAC secret for POST /webhooks/github (secret, required deployed).
       - key: GITHUB_WEBHOOK_SECRET
         sync: false
+      # One-click GitHub setup OAuth App credentials (secret).
+      - key: GITHUB_OAUTH_CLIENT_ID
+        sync: false
+      - key: GITHUB_OAUTH_CLIENT_SECRET
+        sync: false
       # Canonical CORS name: comma-separated dashboard origins, e.g.
       # https://deploywatch.vercel.app (not a secret).
       - key: DEPLOYWATCH_CORS_ORIGINS

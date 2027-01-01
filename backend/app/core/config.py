@@ -73,6 +73,11 @@ class Settings:
     cold_start_threshold_ms: int = 10_000
     suspected_deployment_window_hours: int = 24
     github_webhook_secret: str | None = None
+    # One-click GitHub setup (OAuth App). Env only; endpoints fail
+    # closed (503) until both are set. See app/auth/github_oauth.py.
+    github_oauth_client_id: str | None = None
+    github_oauth_client_secret: str | None = None
+    frontend_url: str = "https://deploy-watch-opal.vercel.app"
     # Smoke-check timing rule (decided before Phase 2): a push webhook does
     # not mean the new deployment is live, so wait, then retry a bounded
     # number of times before declaring a definite smoke failure.
@@ -115,6 +120,9 @@ class Settings:
                 "DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", cls.check_timeout_seconds
             ),
             github_webhook_secret=os.environ.get("GITHUB_WEBHOOK_SECRET") or None,
+            github_oauth_client_id=os.environ.get("GITHUB_OAUTH_CLIENT_ID") or None,
+            github_oauth_client_secret=os.environ.get("GITHUB_OAUTH_CLIENT_SECRET") or None,
+            frontend_url=os.environ.get("DEPLOYWATCH_FRONTEND_URL") or cls.frontend_url,
             smoke_initial_delay_seconds=_nonnegative_float_env(
                 "DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS",
                 cls.smoke_initial_delay_seconds,

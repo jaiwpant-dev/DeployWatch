@@ -79,6 +79,14 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [removingId, setRemovingId] = useState(null);
   const [deploySha, setDeploySha] = useState({});
   const [recordingId, setRecordingId] = useState(null);
+  const [githubConfigured, setGithubConfigured] = useState(false);
+  const [githubSession, setGithubSession] = useState("");
+  const [githubRepos, setGithubRepos] = useState(null);
+  const [githubRepo, setGithubRepo] = useState("");
+  const [githubName, setGithubName] = useState("");
+  const [githubUrl, setGithubUrl] = useState("");
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubError, setGithubError] = useState("");
 
   const signOut = useCallback((message = "") => {
     // Revoke server-side too; local clear happens regardless.
@@ -125,6 +133,63 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   useEffect(() => {
     if (user) loadMine();
   }, [user, loadMine]);
+
+  useEffect(() => {
+    api.githubStatus().then((b) => setGithubConfigured(Boolean(b.configured))).catch(() => {});
+    const match = window.location.hash.match(/[?&]github=([^&]+)/);
+    if (match) setGithubSession(decodeURIComponent(match[1]));
+  }, []);
+
+  useEffect(() => {
+    if (!user || !githubSession) return;
+    api.githubRepos(githubSession)
+      .then((body) => {
+        setGithubRepos(body.repos || []);
+        if (body.repos?.length) {
+          setGithubRepo(body.repos[0].full_name);
+          setGithubName(body.repos[0].full_name.split("/")[1] || "");
+          setGithubUrl(body.repos[0].homepage || "");
+        }
+      })
+      .catch((err) => setGithubError(friendlyError(err, "GitHub connection expired. Connect again.")));
+  }, [user, githubSession]);
+
+  async function connectGithub() {
+    setGithubError("");
+    setGithubBusy(true);
+    try {
+      const body = await api.githubStart();
+      window.location.href = body.authorize_url;
+    } catch (err) {
+      setGithubError(friendlyError(err, "Could not start GitHub connect. Please retry."));
+      setGithubBusy(false);
+    }
+  }
+
+  async function submitGithubSetup(event) {
+    event.preventDefault();
+    const url = normalizeUrl(githubUrl);
+    if (!githubRepo || !githubName.trim() || !url) {
+      setGithubError("Pick a repository, give it a name, and enter its public website URL.");
+      return;
+    }
+    setGithubBusy(true);
+    setGithubError("");
+    try {
+      const created = await api.githubSetup(githubSession, githubRepo, githubName.trim(), url);
+      setGithubSession("");
+      setGithubRepos(null);
+      window.history.replaceState(null, "", "#/account");
+      await loadMine();
+      onProjectsChanged?.();
+      setNotice(`“${created.name}” is set up — monitoring, code map and webhook (${created.webhook}) are live. No manual webhook needed.`);
+      onToast?.("GitHub setup complete.");
+    } catch (err) {
+      setGithubError(friendlyError(err, "GitHub setup failed. Please retry."));
+    } finally {
+      setGithubBusy(false);
+    }
+  }
 
   async function submitAuth(event) {
     event.preventDefault();
@@ -357,6 +422,71 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
           <button type="button" className="ghost" onClick={() => signOut("Signed out.")}>Log out</button>
         </div>
         {notice && <div className="banner banner-ok" role="status">{notice}</div>}
+      </section>
+
+      <section className="card account-card">
+        <div className="card-head">
+          <div>
+            <h3>One-click GitHub setup</h3>
+            <p className="muted small">
+              Connect GitHub, pick your repository, and DeployWatch creates the
+              monitor, code map and webhook automatically — no manual webhook.
+            </p>
+          </div>
+        </div>
+        {githubError && <div className="banner banner-error" role="alert">{githubError}</div>}
+        {!githubSession && (
+          githubConfigured ? (
+            <button type="button" className="primary btn-loading" disabled={githubBusy || atLimit}
+              onClick={connectGithub} aria-busy={githubBusy}>
+              {githubBusy && <span className="spinner" aria-hidden="true" />}
+              {githubBusy ? "Opening GitHub…" : "Connect GitHub"}
+            </button>
+          ) : (
+            <p className="muted small">One-click GitHub setup is not enabled on this deployment yet. You can still add a website manually below.</p>
+          )
+        )}
+        {githubSession && githubRepos === null && !githubError && (
+          <SkeletonRows label="Loading your GitHub repositories" />
+        )}
+        {githubSession && githubRepos !== null && (
+          <form className="form add-site-form" onSubmit={submitGithubSetup} noValidate>
+            <div className="field">
+              <label htmlFor="github-repo">Repository</label>
+              <select id="github-repo" value={githubRepo}
+                onChange={(e) => {
+                  setGithubRepo(e.target.value);
+                  const repo = githubRepos.find((r) => r.full_name === e.target.value);
+                  setGithubName(e.target.value.split("/")[1] || "");
+                  if (repo?.homepage) setGithubUrl(repo.homepage);
+                }}>
+                {githubRepos.map((repo) => (
+                  <option key={repo.full_name} value={repo.full_name}>
+                    {repo.full_name}{repo.private ? " (private)" : ""}
+                  </option>
+                ))}
+              </select>
+              {githubRepos.length === 0 && (
+                <span className="muted small">No repositories with admin access found on this GitHub account.</span>
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor="github-name">Website name</label>
+              <input id="github-name" value={githubName} maxLength={200}
+                onChange={(e) => setGithubName(e.target.value)} placeholder="My portfolio" />
+            </div>
+            <div className="field">
+              <label htmlFor="github-url">Website URL</label>
+              <input id="github-url" value={githubUrl} inputMode="url"
+                onChange={(e) => setGithubUrl(e.target.value)} placeholder="https://example.com" />
+            </div>
+            <button type="submit" className="primary btn-loading"
+              disabled={githubBusy || githubRepos.length === 0} aria-busy={githubBusy}>
+              {githubBusy && <span className="spinner" aria-hidden="true" />}
+              {githubBusy ? "Setting up…" : "Set up monitoring"}
+            </button>
+          </form>
+        )}
       </section>
 
       <section className="card account-card">
