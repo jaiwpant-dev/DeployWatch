@@ -79,7 +79,9 @@ function OverviewSkeleton() {
 
 export default function App() {
   const viewFromHash = () => {
-    const slug = window.location.hash.replace(/^#\/?/, "");
+    // Hash routes may carry a query (e.g. the GitHub OAuth callback returns
+    // to #/account?github=<session>); the view is only the part before it.
+    const slug = window.location.hash.replace(/^#\/?/, "").split(/[?&#]/)[0];
     if (!slug) return "overview";
     return NAV.some(([id]) => id === slug) ? slug : "not-found";
   };
