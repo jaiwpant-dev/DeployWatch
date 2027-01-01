@@ -73,6 +73,14 @@ class Settings:
     cold_start_threshold_ms: int = 10_000
     suspected_deployment_window_hours: int = 24
     github_webhook_secret: str | None = None
+    # One-click GitHub connect (GitHub App). All three must be set or
+    # the connect endpoints fail closed with 503; see
+    # docs/GITHUB-APP-SETUP.md. The private key is env-only.
+    github_app_id: str | None = None
+    github_app_slug: str | None = None
+    github_app_private_key: str | None = None
+    # Dashboard origin the GitHub App setup redirect returns to.
+    frontend_url: str | None = None
     # Smoke-check timing rule (decided before Phase 2): a push webhook does
     # not mean the new deployment is live, so wait, then retry a bounded
     # number of times before declaring a definite smoke failure.
@@ -115,6 +123,10 @@ class Settings:
                 "DEPLOYWATCH_CHECK_TIMEOUT_SECONDS", cls.check_timeout_seconds
             ),
             github_webhook_secret=os.environ.get("GITHUB_WEBHOOK_SECRET") or None,
+            github_app_id=os.environ.get("GITHUB_APP_ID") or None,
+            github_app_slug=os.environ.get("GITHUB_APP_SLUG") or None,
+            github_app_private_key=os.environ.get("GITHUB_APP_PRIVATE_KEY") or None,
+            frontend_url=os.environ.get("DEPLOYWATCH_FRONTEND_URL") or None,
             smoke_initial_delay_seconds=_nonnegative_float_env(
                 "DEPLOYWATCH_SMOKE_INITIAL_DELAY_SECONDS",
                 cls.smoke_initial_delay_seconds,

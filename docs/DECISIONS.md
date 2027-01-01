@@ -194,3 +194,11 @@ One dated line per decision. Newest first.
   cleanup; dashboard never claims healthy/operational before a
   regular check has run ("Not checked yet"); Projects in the left
   menu; Code Maps auto-uses the selected project's repository.
+
+- 2027-01-01: One-click GitHub connect uses a GitHub App installation
+  (free), not per-repository webhooks or an OAuth token: users install
+  the app on chosen repositories and push/deployment_status webhooks
+  arrive at the existing signed endpoint automatically. Least-privilege
+  read-only permissions; installation tokens are minted per request and
+  never stored; endpoints fail closed until the app env vars are set
+  (docs/GITHUB-APP-SETUP.md).

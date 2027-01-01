@@ -28,6 +28,7 @@ from app.engine.errors import EngineError
 from app.engine.llm_service import LLMServiceError
 from app.engine.repository_search import RepositorySearchError
 from app.engine.routes import router as engine_router
+from app.github_app.routes import router as github_app_router
 
 logger = logging.getLogger(__name__)
 from app.investigation.routes import router as investigation_router
@@ -150,6 +151,7 @@ async def guardrails(request: Request, call_next):
 
 app.include_router(deploywatch_router)
 app.include_router(auth_router)
+app.include_router(github_app_router)
 app.include_router(engine_router)
 # Investigation service: correlation + cited evidence per contract.
 app.include_router(investigation_router)
