@@ -11,9 +11,9 @@
 Everything here fails closed with 503 until DEPLOYWATCH_AUTH_SECRET
 is configured (see app/core/auth.py). Public reads and the access-key
 admin paths are untouched: demo (owner-null) projects stay publicly
-readable and admin-managed exactly as before. User projects are also
-visible through the existing public reads (URL and status only; the
-owner's identity/email is never exposed there).
+readable (view-only) and admin-managed exactly as before. User-added
+websites are private: they never appear in public reads and are only
+visible to their owner with a valid bearer token.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ USER_PROJECT_LIMIT = 3
 # against one account slows to a crawl, while other accounts/IPs are
 # unaffected. In-process state matches the single-instance free-tier
 # deployment (same assumption as the write rate limit in main.py).
-_LOGIN_FAILURE_LIMIT = 10
+_LOGIN_FAILURE_LIMIT = 5
 _LOGIN_FAILURE_WINDOW_SECONDS = 900.0
 _login_failures: dict[tuple[str, str], deque] = defaultdict(deque)
 
@@ -99,10 +99,12 @@ def _check_login_throttle(key: tuple[str, str]) -> None:
     while bucket and now - bucket[0] > _LOGIN_FAILURE_WINDOW_SECONDS:
         bucket.popleft()
     if len(bucket) >= _LOGIN_FAILURE_LIMIT:
+        retry_after = max(1, int(_LOGIN_FAILURE_WINDOW_SECONDS - (now - bucket[0])) + 1)
         raise ApiError(
             429,
             "rate_limited",
-            "Too many failed login attempts; retry later.",
+            "Too many failed login attempts. Try again in 15 minutes.",
+            headers={"Retry-After": str(retry_after)},
         )
 
 

@@ -4,7 +4,8 @@ Pins: register/login/me with scrypt hashes and HS256 bearer tokens,
 fail-closed behaviour without DEPLOYWATCH_AUTH_SECRET (public mode
 included), atomic project+monitor creation, SSRF validation, the
 per-user limit of 3, per-user duplicates, owner-only list/delete,
-and that public reads plus access-key admin paths are unchanged.
+that demo projects stay public view-only while user-added
+websites are private to their owner, and access-key admin paths.
 """
 
 from sqlalchemy import func, select
@@ -83,8 +84,8 @@ def test_login_failures_are_indistinguishable_and_throttled(client) -> None:
     assert wrong.json() == unknown.json()
     assert wrong.json()["error"]["code"] == "invalid_credentials"
 
-    # Repeated failures against one account throttle to 429.
-    for _ in range(9):
+    # Five failures against one account throttle to 429 (1 above + 4).
+    for _ in range(4):
         client.post(
             "/auth/login",
             json={"email": "real@example.com", "password": "wrong-password-1"},
@@ -95,6 +96,13 @@ def test_login_failures_are_indistinguishable_and_throttled(client) -> None:
     )
     assert throttled.status_code == 429
     assert throttled.json()["error"]["code"] == "rate_limited"
+    assert 0 < int(throttled.headers["retry-after"]) <= 900
+    # A different account from the same client is unaffected.
+    other = client.post(
+        "/auth/login",
+        json={"email": "ghost@example.com", "password": "wrong-password-1"},
+    )
+    assert other.status_code == 401
 
 
 def test_unauthenticated_tampered_and_expired_tokens_rejected(client) -> None:
@@ -199,12 +207,16 @@ def test_create_my_project_is_atomic_url_only(client, db_session, monkeypatch) -
     assert db_session.scalar(select(func.count(Project.id))) == 1
     assert db_session.scalar(select(func.count(Monitor.id))) == 1
 
-    # Public reads still work and expose no owner identity.
-    public = client.get("/projects").json()["projects"]
-    assert [p["id"] for p in public] == [body["id"]]
-    assert "owner_id" not in public[0]
-    assert "user@example.com" not in client.get("/projects").text
-    monitors = client.get(f"/projects/{body['id']}/monitors").json()["monitors"]
+    # A user-added website is private: absent from the public list,
+    # and its detail/monitors are 404 without the owner's token.
+    assert client.get("/projects").json()["projects"] == []
+    assert "my-site.example.com" not in client.get("/projects").text
+    assert client.get(f"/projects/{body['id']}").status_code == 404
+    assert client.get(f"/projects/{body['id']}/monitors").status_code == 404
+    # The owner can still read it with their token.
+    monitors = client.get(
+        f"/projects/{body['id']}/monitors", headers=headers
+    ).json()["monitors"]
     assert [m["id"] for m in monitors] == [body["monitor"]["id"]]
 
 
@@ -312,7 +324,14 @@ def test_delete_own_only(client, project, monkeypatch) -> None:
         f"/me/projects/{created['id']}", headers=other
     ).status_code == 404
     assert client.get(f"/projects/{project['id']}").status_code == 200
-    assert client.get(f"/projects/{created['id']}").status_code == 200
+    # Private to its owner: public and other users get 404.
+    assert client.get(f"/projects/{created['id']}").status_code == 404
+    assert client.get(
+        f"/projects/{created['id']}", headers=other
+    ).status_code == 404
+    assert client.get(
+        f"/projects/{created['id']}", headers=mine
+    ).status_code == 200
 
     deleted = client.delete(f"/me/projects/{created['id']}", headers=mine)
     assert deleted.status_code == 200
@@ -369,3 +388,41 @@ def test_create_my_project_malformed_url_422_not_500(client, monkeypatch) -> Non
             "/me/projects", json={"name": "bad", "url": url}, headers=headers
         )
         assert response.status_code == 422, url
+
+
+def test_user_website_private_everywhere_demo_public(
+    client, project, monkeypatch
+) -> None:
+    """Public/demo = view-only; user website = owner-only everywhere."""
+    _allow_public_urls(monkeypatch)
+    mine = _headers(client, email="one@example.com")
+    other = _headers(client, email="two@example.com")
+    created = client.post(
+        "/me/projects",
+        json={"name": "Secret Site", "url": "https://secret.example.com"},
+        headers=mine,
+    ).json()
+    pid, mid = created["id"], created["monitor"]["id"]
+
+    # Public list shows only the demo project; nothing private leaks.
+    public = client.get("/projects")
+    assert [p["id"] for p in public.json()["projects"]] == [project["id"]]
+    assert "Secret Site" not in public.text
+    assert "secret.example.com" not in public.text
+
+    private_reads = [
+        f"/projects/{pid}",
+        f"/projects/{pid}/monitors",
+        f"/projects/{pid}/incidents",
+        f"/projects/{pid}/deployments",
+        f"/projects/{pid}/timeline",
+        f"/monitors/{mid}/checks",
+    ]
+    for path in private_reads:
+        assert client.get(path).status_code == 404, path
+        assert client.get(path, headers=other).status_code == 404, path
+        assert client.get(path, headers=mine).status_code == 200, path
+
+    # Demo project stays publicly readable without any login.
+    assert client.get(f"/projects/{project['id']}").status_code == 200
+    assert client.get(f"/projects/{project['id']}/monitors").status_code == 200

@@ -28,6 +28,7 @@ from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.auth import optional_current_user
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.security import require_access_key, require_cron_secret
@@ -66,6 +67,7 @@ def _schedule_smoke(background: BackgroundTasks, deployment_id: str) -> None:
     background.add_task(smoke_in_background, deployment_id)
 
 DbSession = Annotated[Session, Depends(get_db)]
+OptionalUser = Annotated[object | None, Depends(optional_current_user)]
 
 _GITHUB_PATH = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
@@ -115,6 +117,18 @@ def monitor_dict(monitor: Monitor) -> dict:
 def _get_project(db: Session, project_id: str) -> Project:
     project = db.get(Project, project_id)
     if project is None:
+        raise ApiError(404, "not_found", "Project not found.")
+    return project
+
+
+def _get_visible_project(db: Session, project_id: str, user) -> Project:
+    """Demo (owner-null) projects are public view-only; a user-added
+    website is private to its owner. To everyone else it is simply
+    "not found", so existence, name, URL and health never leak."""
+    project = _get_project(db, project_id)
+    if project.owner_id is not None and (
+        user is None or user.id != project.owner_id
+    ):
         raise ApiError(404, "not_found", "Project not found.")
     return project
 
@@ -196,7 +210,11 @@ def list_projects(
     offset: int = Query(default=0, ge=0),
 ) -> dict:
     projects = db.scalars(
-        select(Project).order_by(Project.created_at).limit(limit).offset(offset)
+        select(Project)
+        .where(Project.owner_id.is_(None))
+        .order_by(Project.created_at)
+        .limit(limit)
+        .offset(offset)
     ).all()
     items = []
     for project in projects:
@@ -207,8 +225,8 @@ def list_projects(
 
 
 @router.get("/projects/{project_id}")
-def get_project(project_id: str, db: DbSession) -> dict:
-    project = _get_project(db, project_id)
+def get_project(project_id: str, db: DbSession, user: OptionalUser) -> dict:
+    project = _get_visible_project(db, project_id, user)
     latest = db.scalar(
         select(Deployment)
         .where(Deployment.project_id == project.id)
@@ -388,10 +406,11 @@ def create_monitor(
 def list_monitors(
     project_id: str,
     db: DbSession,
+    user: OptionalUser,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    project = _get_project(db, project_id)
+    project = _get_visible_project(db, project_id, user)
     monitors = db.scalars(
         select(Monitor)
         .where(Monitor.project_id == project.id)
@@ -406,11 +425,16 @@ def list_monitors(
 def list_checks(
     monitor_id: str,
     db: DbSession,
+    user: OptionalUser,
     range_: str = Query(default="24h", alias="range", pattern="^(24h|7d|30d)$"),
 ) -> dict:
     monitor = db.get(Monitor, monitor_id)
     if monitor is None:
         raise ApiError(404, "not_found", "Monitor not found.")
+    try:
+        _get_visible_project(db, monitor.project_id, user)
+    except ApiError:
+        raise ApiError(404, "not_found", "Monitor not found.") from None
     hours = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}[range_]
     since = datetime.now(UTC) - timedelta(hours=hours)
     checks = db.scalars(
@@ -441,10 +465,11 @@ def list_checks(
 def list_incidents(
     project_id: str,
     db: DbSession,
+    user: OptionalUser,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    project = _get_project(db, project_id)
+    project = _get_visible_project(db, project_id, user)
     monitor_ids = db.scalars(
         select(Monitor.id).where(Monitor.project_id == project.id)
     ).all()
@@ -517,10 +542,11 @@ def record_deployment(
 def list_deployments(
     project_id: str,
     db: DbSession,
+    user: OptionalUser,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    project = _get_project(db, project_id)
+    project = _get_visible_project(db, project_id, user)
     deployments = db.scalars(
         select(Deployment)
         .where(Deployment.project_id == project.id)
@@ -535,6 +561,7 @@ def list_deployments(
 def get_timeline(
     project_id: str,
     db: DbSession,
+    user: OptionalUser,
     range_: str = Query(default="24h", alias="range", pattern="^(24h|7d|30d)$"),
 ) -> dict:
     """Deployment chart data in one read (additive; no frozen shape changes).
@@ -543,7 +570,7 @@ def get_timeline(
     median/p95 buckets with cold-start marks and gaps preserved as null
     buckets. See deploywatch/timeline.py for the labelling rules.
     """
-    project = _get_project(db, project_id)
+    project = _get_visible_project(db, project_id, user)
     return project_timeline(db, project, range_)
 
 
