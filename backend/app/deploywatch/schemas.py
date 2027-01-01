@@ -138,3 +138,9 @@ class DeploymentCreate(BaseModel):
         if value not in ("manual", "webhook"):
             raise ValueError("source must be 'manual' or 'webhook'")
         return value
+
+
+class RepositoryConnect(BaseModel):
+    """Connect a public GitHub repository to an owned project."""
+
+    github_url: str = Field(min_length=1, max_length=500)

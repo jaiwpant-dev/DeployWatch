@@ -664,7 +664,7 @@ export default function App() {
               <section className="card">
                 <div className="card-head"><h3>Repository dependency map</h3>
                   <span className="muted small">Real import via the CodeSense engine</span></div>
-                <EngineMapPage project={detail} highlightedPaths={highlightedPaths} />
+                <EngineMapPage project={detail} highlightedPaths={highlightedPaths} user={user} onConnected={() => { refresh(); if (selectedId) loadDetail(selectedId); }} onSignIn={() => setView("account")} />
               </section>
             </>
           )}

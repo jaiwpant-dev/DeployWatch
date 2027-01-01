@@ -2,14 +2,17 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.js";
 import FlowMap from "./FlowMap.jsx";
 
-// Code map page: render the flowchart dependency map for the selected
-// project's already-imported repository. Read-only for visitors.
+// Code map page: flowchart dependency map for the selected project's
+// repository. Signed-in owners can connect a GitHub repository to
+// their own project; demo projects stay public read-only.
 
-
-export default function EngineMapPage({ project = null, highlightedPaths = [] }) {
+export default function EngineMapPage({ project = null, highlightedPaths = [], user = null, onConnected, onSignIn }) {
   const [state, setState] = useState("idle");
   const [message, setMessage] = useState("");
   const [map, setMap] = useState(null);
+  const [githubUrl, setGithubUrl] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState("");
 
   const load = useCallback(() => {
     if (!project?.repository_id) return;
@@ -32,14 +35,57 @@ export default function EngineMapPage({ project = null, highlightedPaths = [] })
   }, [project?.repository_id, project?.github_owner, project?.github_repo, project?.imported_commit_sha]);
   useEffect(() => { load(); }, [load]);
 
+  const connect = async (event) => {
+    event.preventDefault();
+    const url = githubUrl.trim();
+    if (!url || connecting) return;
+    setConnecting(true);
+    setConnectError("");
+    try {
+      await api.connectRepository(project.id, url);
+      setGithubUrl("");
+      onConnected?.();
+    } catch (error) {
+      setConnectError(error.message);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
   if (!project) return <p className="muted">Select a project to view its code map.</p>;
-  // URL-only website monitors have no imported repository to map.
+
+  const connectForm = user ? (
+    <form onSubmit={connect} aria-label="Connect repository">
+      <input
+        type="url"
+        value={githubUrl}
+        onChange={(e) => setGithubUrl(e.target.value)}
+        placeholder="https://github.com/owner/repository"
+        aria-label="GitHub repository URL"
+        required
+      />
+      <button type="submit" disabled={connecting || !githubUrl.trim()}>
+        {connecting ? "Connecting…" : "Connect repository"}
+      </button>
+      {connectError && <p className="engine-error" role="alert">{connectError}</p>}
+    </form>
+  ) : (
+    <p className="muted">
+      Sign in to connect your own repository and see its dependency map.{" "}
+      <button type="button" className="ghost" onClick={onSignIn}>Sign in</button>
+    </p>
+  );
+
   if (!project.repository_id || !project.github_owner || !project.github_repo) {
     return (
-      <p className="muted">
-        No repository is connected to {project.name}, so there is no code map.
-        This project is monitored by website checks of {project.production_url} only.
-      </p>
+      <section className="engine-map">
+        <p className="muted">
+          No repository is connected to {project.name} yet. Connect a public
+          GitHub repository to see its full dependency map — files, imports,
+          and how everything connects. Your map stays private to your account.
+        </p>
+        {connectForm}
+      </section>
     );
   }
 
@@ -55,6 +101,12 @@ export default function EngineMapPage({ project = null, highlightedPaths = [] })
         <FlowMap nodes={map.nodes} edges={map.edges} groups={map.groups} highlightedPaths={highlightedPaths} />
       )}
       {map && map.nodes.length === 0 && <p>No mappable files were found in this repository.</p>}
+      {user && (
+        <details>
+          <summary className="muted small">Connect a different repository</summary>
+          {connectForm}
+        </details>
+      )}
     </section>
   );
 }
