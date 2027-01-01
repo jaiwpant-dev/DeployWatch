@@ -83,7 +83,8 @@ export const api = {
   login: (email, password) => post("/auth/login", { email, password }),
   me: () => request("/auth/me", { auth: true }),
   listMyProjects: () => request("/me/projects", { auth: true }),
-  createMyProject: (name, url) => post("/me/projects", { name, url }, { auth: true }),
+  createMyProject: (name, url, githubUrl) =>
+    post("/me/projects", { name, url, ...(githubUrl ? { github_url: githubUrl } : {}) }, { auth: true }),
   connectRepository: (id, githubUrl) => post(`/me/projects/${id}/repository`, { github_url: githubUrl }, { auth: true }),
   deleteMyProject: (id) => request(`/me/projects/${id}`, { auth: true, method: "DELETE" }),
 };

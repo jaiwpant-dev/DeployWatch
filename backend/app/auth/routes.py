@@ -234,14 +234,22 @@ def create_my_project(payload: MyProjectCreate, user: CurrentUser, db: DbSession
             409, "duplicate_project", "You already monitor this URL."
         )
 
+    imported = None
+    if payload.github_url:
+        _check_repo_import_budget(user.id)
+        imported = repository_importer().import_github_url(
+            payload.github_url
+        )
     project = Project(
         name=payload.name,
         owner_id=user.id,
-        github_owner=None,
-        github_repo=None,
-        repository_id=None,
+        github_owner=imported.github_owner if imported else None,
+        github_repo=imported.github_repo if imported else None,
+        repository_id=imported.repository_id if imported else None,
         production_url=url,
-        imported_commit_sha=None,
+        imported_commit_sha=(
+            imported.imported_commit_sha if imported else None
+        ),
     )
     monitor = Monitor(
         project=project,
@@ -301,6 +309,31 @@ def delete_my_project(project_id: str, user: CurrentUser, db: DbSession) -> dict
 # Module-level seam so tests can substitute a fake importer.
 repository_importer = GitHubEngineImporter
 
+# Repository import downloads a whole public repo ZIP, so it gets a
+# small per-user budget on top of the generic /me write limit:
+# enough to connect/retry a few repos, not a bulk downloader.
+_REPO_IMPORT_LIMIT = 6
+_REPO_IMPORT_WINDOW_SECONDS = 600.0
+_repo_imports: dict[str, deque] = defaultdict(deque)
+
+
+def _check_repo_import_budget(user_id: str) -> None:
+    now = time.monotonic()
+    bucket = _repo_imports[user_id]
+    while bucket and now - bucket[0] > _REPO_IMPORT_WINDOW_SECONDS:
+        bucket.popleft()
+    if len(bucket) >= _REPO_IMPORT_LIMIT:
+        retry_after = max(
+            1, int(_REPO_IMPORT_WINDOW_SECONDS - (now - bucket[0])) + 1
+        )
+        raise ApiError(
+            429,
+            "rate_limited",
+            "Too many repository imports; retry in a few minutes.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    bucket.append(now)
+
 
 @router.post("/me/projects/{project_id}/repository")
 def connect_my_repository(
@@ -320,6 +353,7 @@ def connect_my_repository(
     )
     if project is None:
         raise ApiError(404, "not_found", "Project not found.")
+    _check_repo_import_budget(user.id)
     result = repository_importer().import_github_url(payload.github_url.strip())
     project.github_owner = result.github_owner
     project.github_repo = result.github_repo

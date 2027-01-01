@@ -138,6 +138,52 @@ class FlowMapTests(unittest.TestCase):
             self.assertIn(edge.target, node_ids)
         self.assertTrue(any(n.id.startswith("group:") for n in result.nodes))
 
+    def test_alias_vue_scss_and_monorepo_html_resolve(self) -> None:
+        paths = [
+            "frontend/index.html",
+            "frontend/src/main.js",
+            "frontend/src/App.vue",
+            "frontend/src/components/Panel.vue",
+            "frontend/src/lib/api.js",
+            "frontend/src/styles/main.scss",
+            "frontend/src/styles/_tokens.scss",
+        ]
+        contents = {
+            "frontend/index.html": '<script src="/src/main.js"></script>',
+            "frontend/src/main.js": "import App from './App.vue'\n",
+            "frontend/src/App.vue": (
+                "<script>import Panel from '@/components/Panel.vue'\n"
+                "import { api } from '~/lib/api'</script>"
+            ),
+            "frontend/src/components/Panel.vue": "<template/>",
+            "frontend/src/lib/api.js": "export const api = 1\n",
+            "frontend/src/styles/main.scss": '@use "tokens";\n',
+            "frontend/src/styles/_tokens.scss": "$c: red;\n",
+        }
+        edges = edge_set(build_repository_map("repo", paths, contents))
+        self.assertIn(("frontend/index.html", "frontend/src/main.js", "import"), edges)
+        self.assertIn(("frontend/src/main.js", "frontend/src/App.vue", "import"), edges)
+        self.assertIn(
+            (
+                "frontend/src/App.vue",
+                "frontend/src/components/Panel.vue",
+                "import",
+            ),
+            edges,
+        )
+        self.assertIn(
+            ("frontend/src/App.vue", "frontend/src/lib/api.js", "import"),
+            edges,
+        )
+        self.assertIn(
+            (
+                "frontend/src/styles/main.scss",
+                "frontend/src/styles/_tokens.scss",
+                "import",
+            ),
+            edges,
+        )
+
     def test_no_contents_still_returns_nodes_and_groups(self) -> None:
         result = build_repository_map("repo", ["README.md", "src/main.py"])
         self.assertTrue(result.nodes)

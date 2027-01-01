@@ -83,6 +83,10 @@ class MyProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     # 500 matches projects.production_url, which stores the same URL.
     url: str = Field(min_length=1, max_length=500)
+    # Optional public repo, imported at creation so Code Maps works
+    # immediately; import failure creates nothing (retry without it
+    # or connect later from Code Maps).
+    github_url: str | None = Field(default=None, max_length=500)
 
     @field_validator("name")
     @classmethod
@@ -93,6 +97,13 @@ class MyProjectCreate(BaseModel):
     @classmethod
     def _strip_url(cls, value: str) -> str:
         return _nonblank(value)
+
+    @field_validator("github_url")
+    @classmethod
+    def _strip_github_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
 
 
 class MonitorCreate(BaseModel):

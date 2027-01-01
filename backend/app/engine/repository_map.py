@@ -91,7 +91,8 @@ _CONFIG_NAMES = {
     "tailwind.config.js",
 }
 _FRONTEND_EXTENSIONS = {".tsx", ".jsx", ".css", ".html", ".vue", ".svelte"}
-_JS_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+_JS_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte"}
+_STYLE_EXTENSIONS = {".css", ".scss", ".sass", ".less"}
 _RESOLVE_EXTENSIONS = [
     "",
     ".ts",
@@ -100,6 +101,9 @@ _RESOLVE_EXTENSIONS = [
     ".jsx",
     ".mjs",
     ".css",
+    ".scss",
+    ".vue",
+    ".svelte",
     ".json",
     ".html",
     ".py",
@@ -446,19 +450,11 @@ _JS_IMPORT_RE = re.compile(
     r"""|require\(\s*['"]([^'"]+)['"]\s*\)"""
     r"""|import\(\s*['"]([^'"]+)['"]\s*\)"""
 )
-_CSS_IMPORT_RE = re.compile(r"""@import\s+(?:url\()?['"]([^'"]+)['"]""")
+_CSS_IMPORT_RE = re.compile(r"""@(?:import|use|forward)\s+(?:url\()?['"]([^'"]+)['"]""")
 _HTML_REF_RE = re.compile(r"""(?:src|href)\s*=\s*['"]([^'"]+)['"]""")
 
 
-def _resolve_relative(source: str, specifier: str, path_set: set[str]) -> str | None:
-    if specifier.startswith("@/"):
-        base = PurePosixPath("src") / specifier[2:]
-    elif specifier.startswith("/"):
-        base = PurePosixPath(specifier.lstrip("/"))
-    elif specifier.startswith("."):
-        base = PurePosixPath(source).parent / specifier
-    else:
-        return None  # bare package import (react, axios, ...)
+def _normalized(base: PurePosixPath) -> str:
     parts: list[str] = []
     for part in base.parts:
         if part == "..":
@@ -466,7 +462,10 @@ def _resolve_relative(source: str, specifier: str, path_set: set[str]) -> str | 
                 parts.pop()
         elif part not in {".", ""}:
             parts.append(part)
-    normalized = "/".join(parts)
+    return "/".join(parts)
+
+
+def _resolve_candidates(normalized: str, path_set: set[str]) -> str | None:
     for extension in _RESOLVE_EXTENSIONS:
         candidate = normalized + extension
         if candidate in path_set:
@@ -476,6 +475,61 @@ def _resolve_relative(source: str, specifier: str, path_set: set[str]) -> str | 
         if candidate in path_set:
             return candidate
     return None
+
+
+def _resolve_relative(source: str, specifier: str, path_set: set[str]) -> str | None:
+    # Strip query/hash suffixes bundlers allow ("./icon.svg?url").
+    specifier = specifier.split("?")[0].split("#")[0]
+    if not specifier:
+        return None
+    if specifier.startswith(("@/", "~/")):
+        # "@/x" / "~/x" alias the frontend src/ folder, which in a
+        # monorepo lives under a prefix (frontend/src, apps/web/src).
+        # Try every src/ folder in the repo, nearest to the importer
+        # first, instead of assuming the repo root is the frontend.
+        rest = specifier[2:]
+        src_dirs = sorted(
+            {
+                "/".join(PurePosixPath(path).parts[: i + 1])
+                for path in path_set
+                for i, part in enumerate(PurePosixPath(path).parts[:-1])
+                if part == "src"
+            },
+            key=lambda d: (
+                0
+                if source.startswith(d.rsplit("/", 1)[0] + "/") or "/" not in d
+                else 1,
+                len(d),
+            ),
+        )
+        for src_dir in src_dirs or ["src"]:
+            resolved = _resolve_candidates(f"{src_dir}/{rest}", path_set)
+            if resolved:
+                return resolved
+        return None
+    if specifier.startswith("/"):
+        # Root-absolute (Vite index.html "/src/main.jsx"): resolve
+        # from the repo root and from any parent folder of the
+        # importing file, so frontend/index.html finds
+        # frontend/src/main.jsx.
+        rest = specifier.lstrip("/")
+        parents = [""]
+        parent = PurePosixPath(source).parent
+        while str(parent) not in {".", ""}:
+            parents.append(str(parent))
+            parent = parent.parent
+        for prefix in parents:
+            resolved = _resolve_candidates(
+                f"{prefix}/{rest}" if prefix else rest, path_set
+            )
+            if resolved:
+                return resolved
+        return None
+    if specifier.startswith("."):
+        return _resolve_candidates(
+            _normalized(PurePosixPath(source).parent / specifier), path_set
+        )
+    return None  # bare package import (react, axios, ...)
 
 
 def _js_import_edges(
@@ -493,12 +547,25 @@ def _js_import_edges(
         if extension in _JS_EXTENSIONS:
             for match in _JS_IMPORT_RE.finditer(contents[path]):
                 specifiers.append(next(g for g in match.groups() if g))
-        elif extension == ".css":
+        elif extension in _STYLE_EXTENSIONS:
             specifiers.extend(_CSS_IMPORT_RE.findall(contents[path]))
         else:
             continue
         for specifier in specifiers:
             target = _resolve_relative(path, specifier, path_set)
+            if target is None and extension in _STYLE_EXTENSIONS:
+                # Sass loads are relative to the importing file even
+                # without "./", and partials carry a "_" prefix:
+                # @use "tokens" -> ./_tokens.scss (or ./tokens.scss).
+                for candidate in (specifier,):
+                    head, _, tail = candidate.rpartition("/")
+                    partial = f"{head}/_{tail}" if head else f"_{tail}"
+                    for variant in (candidate, partial):
+                        target = _resolve_relative(path, f"./{variant}", path_set)
+                        if target:
+                            break
+                    if target:
+                        break
             if target:
                 label, kind = _import_edge_kind(path, target, nodes)
                 edge = _edge(path, target, label, kind, nodes)
