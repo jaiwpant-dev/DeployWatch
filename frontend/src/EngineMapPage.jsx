@@ -95,7 +95,7 @@ export default function EngineMapPage({ project = null, highlightedPaths = [], u
       {message && <p className={state === "error" ? "engine-error" : "status"}>{message}</p>}
       <div className="map-actions"><button type="button" className="ghost" onClick={load} disabled={state === "loading"}>{state === "loading" ? "Refreshing…" : "Refresh map"}</button>
       {project.latest_deployment?.commit_sha && map?.imported_commit_sha && project.latest_deployment.commit_sha !== map.imported_commit_sha && (
-        <span className="muted small">Map snapshot {map.imported_commit_sha.slice(0,7)} is older than latest deployment {project.latest_deployment.commit_sha.slice(0,7)} — refresh re-reads the snapshot; re-import is needed for newer code.</span>)}
+        <span className="muted small">Map snapshot {map.imported_commit_sha.slice(0,7)} is older than latest deployment {project.latest_deployment.commit_sha.slice(0,7)} — press Refresh map to load the latest code.</span>)}
       </div>
       {map && map.nodes.length > 0 && (
         <FlowMap nodes={map.nodes} edges={map.edges} groups={map.groups} highlightedPaths={highlightedPaths} />
