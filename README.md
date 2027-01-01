@@ -1,91 +1,97 @@
 # DeployWatch
 
-**Deployment monitoring with codebase-aware failure investigation —
-powered by the CodeSense engine.**
+**Deployment monitoring powered by the CodeSense engine, with
+codebase-aware failure investigation in beta.**
 
-When a deployment breaks your site, DeployWatch shows you which
-deployment did it, which files changed, and which modules were
-affected — with evidence. Uptime dashboards tell you a site is down;
-codebase tools tell you how code is structured. DeployWatch connects
-the two: a broken endpoint, traced back to the change that most likely
-broke it.
-
-A project in DeployWatch is one GitHub repository plus one deployed
-URL. DeployWatch checks the deployed endpoints on a schedule, records
-deployments (manually or from a GitHub webhook) with post-deployment
-smoke checks, and when failures start it opens an incident linked to
-the most recent deployment — labelled **suspected**, never blamed
-without evidence. The investigation view then combines the failed
-check, the deployment diff, affected modules, and a citation-grounded
-explanation with a confidence level.
+DeployWatch helps you know whether your website is actually working
+after a deployment — not just whether the build succeeded. It checks
+live endpoints, records deployments and smoke-check verdicts, tracks
+incidents, and lets you explore a connected repository's files and
+dependencies in a code map.
 
 DeployWatch is a separate, dashboard-first product. It reuses the
 CodeSense code-understanding engine (repository import, flowchart map,
 search, and citation grounding) as an internal module. The original
 CodeSense product remains live and untouched.
 
+Live demo: https://deploy-watch-opal.vercel.app
+
 ## Status — what works today
 
-Honest status, no placeholders dressed up as features:
+Honest status, verified on the live deployment. Anything not yet
+proven live is labelled as such below.
 
 **Working now**
 
-- Projects and monitors API with a dashboard-first React frontend
-  (project health, monitors, incidents, deployments).
-- Scheduled HTTP checking with an SSRF guard (public http/https only,
-  re-validated on every redirect), a 75s timeout so sleeping
-  free-tier sites can wake and pass as flagged cold starts, and an
-  incident state machine (opens after 2 consecutive failures, closes
-  after 2 consecutive successes).
-- Deployments recorded manually or via a signed GitHub webhook
-  (push on the default branch, production `deployment_status`
-  success), deduplicated per commit, with smoke checks on a
-  delay-and-retry timing rule. Smoke attempts are claimed durably, so
-  a restart during the delay delays the verdict to the next checker
-  run instead of losing it.
-- Deployment chart: one node per deployment (green only on smoke
-  pass, definite red only on smoke failure, "suspected" when an
-  incident followed), incident markers, and a median/p95 latency band
-  with cold starts marked separately and gaps preserved — never a
-  raw latency line.
-- Live deployment: dashboard on Vercel
+- **User accounts and private workspaces.** Sign up / sign in, add
+  your own websites under **My Websites**, and see only your own
+  projects. Signed-out visitors see a clearly labelled public demo
+  workspace; user-owned projects, monitors, checks, incidents,
+  deployments, timelines, and code maps are not publicly readable.
+  Wrong-password attempts are rate-limited per account.
+- **Repository connection and code maps.** Connect a public GitHub
+  repository while adding a website or later from Code Maps. The
+  owner-only code map shows files, folders, and dependency edges, with
+  search returning real `path:line` matches. The public demo code map
+  auto-refreshes to the latest commit. Private repositories are not
+  supported yet, and no GitHub token is asked for or stored.
+- **Scheduled monitoring.** HTTP checks with an SSRF guard (public
+  http/https only, re-validated on every redirect) and a 75s timeout
+  so sleeping free-tier sites can wake and pass as flagged cold
+  starts. Incidents open after 2 consecutive failures and close after
+  2 consecutive successes.
+- **Email alerts.** When a monitored site goes down and an incident
+  opens, the project owner receives an email alert. This was verified
+  live with a real down website and a received down-alert email.
+- **Deployment timeline and chart.** One node per deployment (green
+  only on smoke pass, definite red only on smoke failure, "suspected"
+  when an incident followed — suspicion, never blame), incident
+  markers, changed files, recent commits, and a median/p95 latency
+  band with cold starts marked separately and gaps preserved. Ranges:
+  1 hour (5-minute points), 24 hours (15-minute points), 7 days, and
+  30 days. The graph auto-refreshes while the page is open.
+- **Mobile-friendly dashboard.** Calm, precise engineering-tool UI
+  with real data only: overview, projects, code maps, deployments,
+  issues, repository, search, and sign-in / My Websites.
+- **Live deployment.** Dashboard on Vercel
   (https://deploy-watch-opal.vercel.app), backend on Render, and
   Supabase Postgres, with Alembic migrations and a go-live runbook
   ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md),
-  [docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md)). The
-  The checker is triggered every 5 minutes by an external cron
-  (Upstash QStash) calling the protected endpoint, because GitHub
-  Actions scheduled runs proved unreliable (delayed or dropped);
-  the GitHub Actions schedule remains as a backup trigger. An
-  occasional slot can still be missed, so the dashboard shows
-  health as unknown when check data is stale instead of claiming
-  a site is healthy.
+  [docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md)).
+- **Checker trigger.** An external cron (Upstash QStash) calls the
+  protected checker endpoint on a regular schedule, with the GitHub
+  Actions schedule as a backup trigger, because free-tier services
+  sleep and scheduled runs can be delayed or dropped. An occasional
+  slot can still be missed, so the dashboard shows health as unknown
+  when check data is stale instead of claiming a site is healthy. An
+  exact every-5-minutes cadence is not guaranteed.
 
-**Investigation**
+**Implemented, live verification still in progress**
 
-- The failure-investigation service is wired on the frozen contract
-  paths: changed files for the suspected deployment, affected modules
-  with reasons, check-first order, `path:line` citations, confidence,
-  and an optional citation-validated LLM hypothesis (without a
-  configured LLM it honestly reports deterministic evidence only).
-  Results persist per incident; suspected is suspicion, never blame.
-- Highlighting changed files on the CodeSense flowchart code map
-  (the dashboard state seam is ready; it lights up with the engine
-  wiring).
+- **Failure investigation (beta).** The investigation service is
+  implemented on the frozen contract paths: changed files for the
+  suspected deployment, affected modules with reasons, check-first
+  order, `path:line` citations, confidence, and an optional
+  citation-validated LLM hypothesis (without a configured LLM it
+  honestly reports deterministic evidence only). It has not yet been
+  proven end to end on a real live incident with a connected
+  repository and deployment, so it is presented as beta — not as a
+  tested headline feature. When no investigation is available, the
+  UI says so honestly.
+- **GitHub webhook deployments.** A signed GitHub webhook endpoint is
+  implemented (push on the default branch, production
+  `deployment_status` success), deduplicated per commit, with smoke
+  checks on a delay-and-retry timing rule and durable smoke attempts.
+  Unsigned/forged webhook requests are rejected. A final real-event
+  live verification is still in progress, so treat the webhook flow
+  as implemented rather than fully proven.
+- Highlighting changed files on the CodeSense flowchart code map is
+  not claimed until it is verified live.
 
 **Not in the MVP**
 
-- User accounts / multi-user auth (the deployed dashboard is
-  read-only for visitors; write, delete, and investigation
-  endpoints still require a single access key at the API level,
-  but there is no access-key panel in the frontend), private
-  repositories, Slack alerts, auto-fix or pull-request generation,
-  multi-repository projects. Email alerts on incident open/close are
-  implemented (stdlib SMTP, transition-only) but not live yet: they
-  need a project owner email and SMTP configuration — including an
-  unblocked SMTP port on free hosting — per
-  [docs/REAL-USER-ROLLOUT.md](docs/REAL-USER-ROLLOUT.md). Until then
-  alerting is an honest logged no-op.
+- Private repositories, Slack alerts, auto-fix or pull-request
+  generation, and multi-repository projects.
 
 ## Architecture
 
@@ -97,7 +103,7 @@ One modular monolith — no microservices.
 | Backend | FastAPI, Python 3.12 (`backend/`) |
 | Database | Supabase Postgres in production, SQLite locally |
 | Schema | Alembic migrations in production; `create_all` locally |
-| Checker trigger | External cron (Upstash QStash) calling a protected endpoint every 5 minutes, because free-tier web services sleep and GitHub Actions schedules can be delayed or dropped (kept as backup) |
+| Checker trigger | External cron (Upstash QStash) calling a protected endpoint on a regular schedule, GitHub Actions schedule as backup; occasional missed slots are shown honestly as stale/unknown health |
 | Hosting | Backend on Render (free tier), dashboard on Vercel |
 
 Backend modules under `backend/app/`:
@@ -153,9 +159,8 @@ npm run dev                      # http://localhost:5173
 
 The dashboard talks to `http://localhost:8000` by default; set
 `VITE_API_BASE_URL` (see `frontend/.env.example`) to point elsewhere.
-The dashboard is read-only: it only calls public read endpoints.
-Write endpoints exist at the API level and require the access key;
-without it, the API rejects writes.
+Signed-out visitors see the public demo workspace; signed-in users
+see and manage only their own websites and connected repositories.
 
 Tests and lint:
 
@@ -201,7 +206,7 @@ render.yaml         Render Blueprint for the backend
 
 - **Neeraj Pandey** ([@neerajpandey-codes](https://github.com/neerajpandey-codes)) —
   `engine/` and `investigation/`
-- **hh** ([@jaiwpant-dev](https://github.com/jaiwpant-dev)) —
+- **Jai** ([@jaiwpant-dev](https://github.com/jaiwpant-dev)) —
   `deploywatch/` and the dashboard
 - Shared: `core/`, the API contract, the dashboard shell, and
   documentation. Every shared pull request has exactly one owner.
