@@ -75,6 +75,9 @@ export const api = {
   getCodeMap: (repositoryId) => request(`/engine/repositories/${repositoryId}/map`),
   // Investigation read: latest result, or 404 when none is available yet.
   getInvestigation: (incidentId) => request(`/incidents/${incidentId}/investigation`),
+  // Owner-run investigation: the saved bearer token authorises the
+  // project owner; demo incidents stay access-key only server-side.
+  runInvestigation: (incidentId) => post(`/incidents/${incidentId}/investigate`, {}, { auth: true }),
 
   // Accounts: register/login return { access_token, user }; the caller
   // stores the token with setToken(). Passwords are sent once over the
@@ -89,4 +92,6 @@ export const api = {
   connectRepository: (id, githubUrl) => post(`/me/projects/${id}/repository`, { github_url: githubUrl }, { auth: true }),
   updateMyProject: (id, patch) => request(`/me/projects/${id}`, { auth: true, method: "PATCH", body: JSON.stringify(patch) }),
   deleteMyProject: (id) => request(`/me/projects/${id}`, { auth: true, method: "DELETE" }),
+  recordMyDeployment: (id, commitSha) =>
+    post(`/me/projects/${id}/deployments`, { commit_sha: commitSha }, { auth: true }),
 };
