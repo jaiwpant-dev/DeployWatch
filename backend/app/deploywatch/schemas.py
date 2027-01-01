@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # Deliberately simple (no email-validator dependency): one @, no
 # whitespace, a dotted domain. Deliverability is not verified in
@@ -104,6 +104,24 @@ class MyProjectCreate(BaseModel):
         if value is None:
             return None
         return value.strip() or None
+
+
+class MyProjectUpdate(BaseModel):
+    """Edit-own-website payload: name and/or URL, at least one."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    url: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @field_validator("name", "url")
+    @classmethod
+    def _strip(cls, value: str | None) -> str | None:
+        return _nonblank(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def _at_least_one(self):
+        if self.name is None and self.url is None:
+            raise ValueError("Provide a name, a URL, or both.")
+        return self
 
 
 class MonitorCreate(BaseModel):

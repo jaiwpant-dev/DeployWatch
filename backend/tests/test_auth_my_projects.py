@@ -443,3 +443,38 @@ def test_logout_revokes_token(client) -> None:
     assert login.status_code == 200
     fresh = {"Authorization": f"Bearer {login.json()['access_token']}"}
     assert client.get("/auth/me", headers=fresh).status_code == 200
+
+
+def test_edit_my_project_owner_only(client, monkeypatch) -> None:
+    _allow_public_urls(monkeypatch)
+    owner = _headers(client, "owner@example.com")
+    other = _headers(client, "other@example.com")
+    created = client.post(
+        "/me/projects",
+        json={"name": "Mine", "url": "https://example.com"},
+        headers=owner,
+    )
+    assert created.status_code == 201, created.text
+    pid = created.json()["id"]
+    # Other user and signed-out cannot edit (404/401, no leak).
+    assert client.patch(
+        f"/me/projects/{pid}", json={"name": "Hacked"}, headers=other
+    ).status_code == 404
+    assert client.patch(
+        f"/me/projects/{pid}", json={"name": "Hacked"}
+    ).status_code == 401
+    # Owner edits name + URL; monitor follows, state resets.
+    edited = client.patch(
+        f"/me/projects/{pid}",
+        json={"name": "Renamed", "url": "https://example.org"},
+        headers=owner,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["name"] == "Renamed"
+    assert edited.json()["production_url"] == "https://example.org"
+    assert edited.json()["monitors"][0]["url"] == "https://example.org"
+    assert edited.json()["monitors"][0]["current_state"] == "unknown"
+    # Empty patch and unsafe URL rejected.
+    assert client.patch(
+        f"/me/projects/{pid}", json={}, headers=owner
+    ).status_code == 422

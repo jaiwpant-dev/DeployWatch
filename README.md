@@ -24,7 +24,7 @@ proven live is labelled as such below.
 **Working now**
 
 - **User accounts and private workspaces.** Sign up / sign in, add
-  your own websites under **My Websites**, and see only your own
+  and edit your own websites under **My Websites**, and see only your own
   projects. Signed-out visitors see a clearly labelled public demo
   workspace; user-owned projects, monitors, checks, incidents,
   deployments, timelines, and code maps are not publicly readable.
