@@ -71,6 +71,11 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
   const [addError, setAddError] = useState("");
   const [siteFieldErrors, setSiteFieldErrors] = useState({});
   const [confirmRemoveId, setConfirmRemoveId] = useState(null);
+  const [editingId, setEditingId] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [editUrl, setEditUrl] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState("");
   const [removingId, setRemovingId] = useState(null);
 
   const signOut = useCallback((message = "") => {
@@ -194,6 +199,35 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
     } finally {
       setAdding(false);
     }
+  }
+
+  function startEdit(project) {
+    setEditingId(project.id);
+    setEditName(project.name);
+    setEditUrl(project.production_url);
+    setEditError("");
+    setConfirmRemoveId(null);
+  }
+
+  async function submitEdit(event, project) {
+    event.preventDefault();
+    const name = editName.trim();
+    const url = normalizeUrl(editUrl);
+    if (!name) { setEditError("Give the website a name."); return; }
+    if (!url) { setEditError("Enter a valid public website URL."); return; }
+    setEditBusy(true);
+    setEditError("");
+    try {
+      const updated = await api.updateMyProject(project.id, { name, url });
+      setEditingId(null);
+      await loadMine();
+      onProjectsChanged?.();
+      setNotice(`“${updated.name}” updated. If the URL changed, health stays unknown until the next real check.`);
+      onToast?.(`“${updated.name}” updated.`);
+    } catch (err) {
+      if (err?.status === 401) { signOut("Your session has expired. Please sign in again."); return; }
+      setEditError(friendlyError(err, "Could not update this website. Please retry."));
+    } finally { setEditBusy(false); }
   }
 
   async function removeSite(project) {
@@ -394,6 +428,7 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
                     <button type="button" className="ghost" onClick={() => onOpenProject?.(project.id)}>
                       Open dashboard
                     </button>
+                    <button type="button" className="link-btn" onClick={() => startEdit(project)}>Edit</button>
                     {confirmRemoveId === project.id ? (
                       <>
                         <button type="button" className="ghost danger"
@@ -409,6 +444,27 @@ export default function AccountPanel({ user, onAuthChange, onOpenProject, onProj
                         onClick={() => setConfirmRemoveId(project.id)}>Remove</button>
                     )}
                   </div>
+                  {editingId === project.id && (
+                    <form className="form edit-site-form" onSubmit={(e) => submitEdit(e, project)} noValidate>
+                      <div className="field">
+                        <label htmlFor={`edit-name-${project.id}`}>Website name</label>
+                        <input id={`edit-name-${project.id}`} value={editName} maxLength={200}
+                          onChange={(e) => setEditName(e.target.value)} />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`edit-url-${project.id}`}>Website URL</label>
+                        <input id={`edit-url-${project.id}`} value={editUrl} inputMode="url"
+                          onChange={(e) => setEditUrl(e.target.value)} />
+                      </div>
+                      {editError && <div className="banner banner-error" role="alert">{editError}</div>}
+                      <div className="my-site-actions">
+                        <button type="submit" className="primary" disabled={editBusy}>
+                          {editBusy ? "Saving…" : "Save changes"}
+                        </button>
+                        <button type="button" className="link-btn" onClick={() => setEditingId(null)}>Cancel</button>
+                      </div>
+                    </form>
+                  )}
                 </li>
               );
             })}

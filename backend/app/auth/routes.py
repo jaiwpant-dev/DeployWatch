@@ -5,6 +5,7 @@
 - ``POST /me/projects`` {name, url} -> creates a URL-only project
   (``owner_id`` set, GitHub fields null) plus its monitor atomically.
 - ``GET /me/projects`` -> only the caller's projects, with health.
+- ``PATCH /me/projects/{id}`` {name?, url?} -> owner-only edit.
 - ``DELETE /me/projects/{id}`` -> owner-only delete (404 for demo or
   other users' projects, so ownership is never leaked or bypassed).
 
@@ -49,6 +50,7 @@ from app.deploywatch.schemas import (
     AuthLogin,
     AuthRegister,
     MyProjectCreate,
+    MyProjectUpdate,
     RepositoryConnect,
     iso,
 )
@@ -296,6 +298,53 @@ def list_my_projects(user: CurrentUser, db: DbSession) -> dict:
         "projects": [_my_project_dict(db, project) for project in projects],
         "limit": USER_PROJECT_LIMIT,
     }
+
+
+@router.patch("/me/projects/{project_id}")
+def update_my_project(
+    project_id: str, payload: MyProjectUpdate, user: CurrentUser, db: DbSession
+) -> dict:
+    project = db.scalar(
+        select(Project).where(
+            Project.id == project_id, Project.owner_id == user.id
+        )
+    )
+    if project is None:
+        raise ApiError(404, "not_found", "Project not found.")
+    monitors = db.scalars(
+        select(Monitor).where(Monitor.project_id == project.id)
+        .order_by(Monitor.created_at)
+    ).all()
+    if payload.url is not None:
+        url = payload.url.strip().rstrip("/")
+        try:
+            validate_public_url(url)
+            normalized = _normalized_url(url)
+        except (UnsafeUrlError, ValueError) as exc:
+            raise ApiError(422, "unsafe_url", str(exc) or "URL is not valid.") from exc
+        mine = db.scalars(
+            select(Project).where(
+                Project.owner_id == user.id, Project.id != project.id
+            )
+        ).all()
+        if any(_normalized_url(p.production_url) == normalized for p in mine):
+            raise ApiError(409, "duplicate_project", "You already monitor this URL.")
+        if _normalized_url(project.production_url) != normalized:
+            project.production_url = url
+            for monitor in monitors:
+                monitor.url = url
+                # New target: old verdict must not carry over.
+                monitor.current_state = "unknown"
+                monitor.last_checked_at = None
+                monitor.consecutive_failures = 0
+                monitor.consecutive_successes = 0
+    if payload.name is not None:
+        project.name = payload.name
+        for monitor in monitors:
+            monitor.name = payload.name
+    db.commit()
+    db.refresh(project)
+    return _my_project_dict(db, project)
 
 
 @router.delete("/me/projects/{project_id}")

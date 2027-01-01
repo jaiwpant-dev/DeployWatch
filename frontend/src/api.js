@@ -87,5 +87,6 @@ export const api = {
   createMyProject: (name, url, githubUrl) =>
     post("/me/projects", { name, url, ...(githubUrl ? { github_url: githubUrl } : {}) }, { auth: true }),
   connectRepository: (id, githubUrl) => post(`/me/projects/${id}/repository`, { github_url: githubUrl }, { auth: true }),
+  updateMyProject: (id, patch) => request(`/me/projects/${id}`, { auth: true, method: "PATCH", body: JSON.stringify(patch) }),
   deleteMyProject: (id) => request(`/me/projects/${id}`, { auth: true, method: "DELETE" }),
 };
